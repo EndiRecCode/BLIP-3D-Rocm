@@ -42,18 +42,26 @@ from ..utils.paths import REPO_ROOT
 KINDS = ("ss", "shape", "tex")
 RELEASED = {"ss": "ss_flow_img_dit_1_3B_64_bf16", "shape": "slat_flow_img2shape_dit_1_3B_512_bf16",
             "tex": "slat_flow_imgshape2tex_dit_1_3B_512_bf16"}
+RELEASED_BY_RES = {
+    512: RELEASED,
+    1024: {
+        "shape": "slat_flow_img2shape_dit_1_3B_1024_bf16",
+        "tex": "slat_flow_imgshape2tex_dit_1_3B_1024_bf16",
+    },
+}
 Layout = Literal["released", "bf16"]
 
 
-def arch_config(kind: str) -> Dict:
-    with open(REPO_ROOT / "configs" / "model" / f"{kind}_flow.json") as f:
+def arch_config(kind: str, resolution: int = 512) -> Dict:
+    name = f"{kind}_{resolution}_flow.json" if (resolution != 512 and kind in ("shape", "tex")) else f"{kind}_flow.json"
+    with open(REPO_ROOT / "configs" / "model" / name) as f:
         return json.load(f)
 
 
-def build_flow(kind: str) -> nn.Module:
+def build_flow(kind: str, resolution: int = 512) -> nn.Module:
     """The architecture only (fresh initialisation); load weights afterwards."""
     from trellis2 import models
-    cfg = arch_config(kind)
+    cfg = arch_config(kind, resolution=resolution)
     return getattr(models, cfg["name"])(**cfg["args"])
 
 
@@ -65,12 +73,21 @@ def _strict_load(flow: nn.Module, sd: Dict[str, torch.Tensor], what: str, derive
         raise KeyError(f"{what}: missing {missing[:5]} ({len(missing)}), unexpected {unexpected[:5]} ({len(unexpected)})")
 
 
-def released_flow(kind: str, trellis2_ckpt: str) -> nn.Module:
-    """The released TRELLIS.2-4B weights (stage-1 starting point)."""
+def released_flow_state(kind: str, trellis2_ckpt: str, resolution: int = 512) -> Dict[str, torch.Tensor]:
+    """Raw state dict of a released TRELLIS.2-4B flow checkpoint."""
     from safetensors.torch import load_file
-    flow = build_flow(kind)
-    _strict_load(flow, load_file(os.path.join(trellis2_ckpt, "ckpts", RELEASED[kind] + ".safetensors")),
-                 f"TRELLIS.2-4B {RELEASED[kind]}", derived=("rope_phases",))   # SS flow: RoPE table built in __init__
+    rel = RELEASED_BY_RES.get(resolution)
+    if rel is None or kind not in rel:
+        raise KeyError(f"no released TRELLIS.2-4B flow for kind={kind!r}, resolution={resolution}")
+    return load_file(os.path.join(trellis2_ckpt, "ckpts", rel[kind] + ".safetensors"))
+
+
+def released_flow(kind: str, trellis2_ckpt: str, resolution: int = 512) -> nn.Module:
+    """The released TRELLIS.2-4B weights (stage-1 starting point)."""
+    flow = build_flow(kind, resolution=resolution)
+    rel_name = RELEASED_BY_RES[resolution][kind]
+    _strict_load(flow, released_flow_state(kind, trellis2_ckpt, resolution=resolution),
+                 f"TRELLIS.2-4B {rel_name}", derived=("rope_phases",))   # SS flow: RoPE table built in __init__
     return flow
 
 
@@ -96,10 +113,10 @@ class Tower:
 
 
 def load_tower(kind: str, ckpt_dir: str, *, use_ema: bool = True, layout: Layout = "released", device: str = "cuda",
-               connector_dtype: torch.dtype = torch.float32) -> Tower:
+               connector_dtype: torch.dtype = torch.float32, resolution: int = 512) -> Tower:
     """A trained tower for sampling: flow + its connector + the view codes, all keys strict."""
     sd = tower_state(ckpt_dir, kind, use_ema=use_ema)
-    flow = build_flow(kind)
+    flow = build_flow(kind, resolution=resolution)
     _strict_load(flow, {k[5:]: v for k, v in sd.items() if k.startswith("flow.")}, f"{ckpt_dir} [{kind}]")
     if layout == "bf16":
         flow = to_bf16_keep_complex(flow)

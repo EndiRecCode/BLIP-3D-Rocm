@@ -35,10 +35,9 @@ class StageParams:
 RELEASED_SS = StageParams(12, 7.5, 0.7, (0.6, 1.0), 5.0)
 RELEASED_SHAPE = StageParams(12, 7.5, 0.5, (0.6, 1.0), 3.0)
 RELEASED_TEX = StageParams(12, 1.0, 0.0, (0.6, 0.9), 3.0)
-# text path (calibrated 2026-09-15): SS 24 steps / cfg 10; tex reads its condition only at t >= 0.95, so its CFG window
-# moves to [0.9, 1]
+# text path: SS 24 steps / cfg 10; tex uses high-noise CFG window [0.9, 1.0], cfg 3.0 / rescale 0.7 (1024 Release v1).
 TEXT_SS = replace(RELEASED_SS, steps=24, cfg=10.0)
-TEXT_TEX = StageParams(24, 7.5, 0.5, (0.9, 1.0), 5.0)
+TEXT_TEX = StageParams(24, 3.0, 0.7, (0.9, 1.0), 5.0)
 # image path texture: high-noise CFG window [0.9, 1.0], cfg 2.0 / rescale 0.7 (balanced brightness & PBR saturation).
 # RELEASED_TEX is kept for reproducing earlier numbers.
 IMAGE_TEX = StageParams(24, 2.0, 0.7, (0.9, 1.0), 5.0)

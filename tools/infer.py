@@ -42,17 +42,35 @@ def main():
     m = ap.add_mutually_exclusive_group(required=True)
     m.add_argument("--separate", nargs=3, metavar=("SS", "SHAPE", "TEX"))
     m.add_argument("--unified")
+    m.add_argument("--cascade-1024", nargs=4, metavar=("SS", "SHAPE", "SHAPE_1024", "TEX_1024"),
+                   help="cascaded 1024³; TEX_1024 = 'none' for geometry only")
+    ap.add_argument("--resolution", type=int, default=1024)
+    ap.add_argument("--max-num-tokens", type=int, default=49152)
+    ap.add_argument("--hr-dino-size", type=int, default=1024, help="single-image DINO size for the 1024 stages")
     ap.add_argument("--mode", choices=["refine", "joint", "interleave"], default="refine")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
-    pipe = Pipeline.unified(a.unified, mode=a.mode) if a.unified else Pipeline.separate(*a.separate)
+    prep_hr = None
+    if a.cascade_1024:
+        ss, shape, shape_hr, tex_hr = a.cascade_1024
+        pipe = Pipeline.cascade_1024(ss, shape, shape_hr, None if tex_hr.lower() in ("none", "-", "") else tex_hr)
+    elif a.unified:
+        pipe = Pipeline.unified(a.unified, mode=a.mode)
+    else:
+        pipe = Pipeline.separate(*a.separate)
     if a.text:
         prep = pipe.prep_text(a.text)
     elif len(a.image) == 1:
         prep = pipe.prep_render(a.image[0])
+        if a.cascade_1024 and a.hr_dino_size != 512:
+            prep_hr = pipe.prep_render(a.image[0], dino_size=a.hr_dino_size)
     else:
         prep = pipe.prep_renders(a.image)
-    lat = pipe.generate(prep, seed=a.seed)
+    if a.cascade_1024:
+        lat = pipe.generate(prep, seed=a.seed, prep_1024=prep_hr, resolution=a.resolution,
+                            max_num_tokens=a.max_num_tokens)
+    else:
+        lat = pipe.generate(prep, seed=a.seed)
     if lat.info.get("empty"):
         raise SystemExit("empty sparse structure (no voxels): try another seed")
     print(pipe.export(lat, a.out))

@@ -35,7 +35,7 @@ from ..cond.prompts import template_index
 from ..models.decoders import latent_stats, load_decoders
 from ..models.flows import load_tower
 from ..utils.paths import REPO_ROOT, get_paths, resolve_hf_snapshot
-from .cascade import run_cascade, tex_on_shape
+from .cascade import run_cascade, run_cascade_1024, tex_on_shape
 from .export import Latents, decode, export_glb, export_shape_obj
 from .presets import preset_for
 
@@ -61,6 +61,18 @@ class Pipeline:
         return cls("separate", towers=towers, device=device)
 
     @classmethod
+    def cascade_1024(cls, ss: str, shape: str, shape_1024: str, tex_1024: Optional[str] = None,
+                     device: str = "cuda") -> "Pipeline":
+        towers = {
+            "ss": load_tower("ss", _abs(ss), device=device, layout="released"),
+            "shape": load_tower("shape", _abs(shape), device=device, layout="released"),
+            "shape_1024": load_tower("shape", _abs(shape_1024), device=device, layout="released", resolution=1024),
+        }
+        if tex_1024:
+            towers["tex_1024"] = load_tower("tex", _abs(tex_1024), device=device, layout="released", resolution=1024)
+        return cls("cascade_1024", towers=towers, device=device)
+
+    @classmethod
     def unified(cls, ckpt: str, mode: str = "refine", options=None, device: str = "cuda") -> "Pipeline":
         from ..models.unified.loading import load_unified
         from .unified import UnifiedOptions
@@ -70,11 +82,11 @@ class Pipeline:
         return pipe
 
     # ── inputs (CPU prep, same framing as training) ──
-    def prep_render(self, path: str, view: int = 0):
-        return P.prep_render(Image.open(path), qwen_path=self.qwen, view=view)
+    def prep_render(self, path: str, view: int = 0, dino_size: int = 512):
+        return P.prep_render(Image.open(path), qwen_path=self.qwen, view=view, dino_size=dino_size)
 
-    def prep_renders(self, paths: Sequence[str], views: Optional[Sequence[int]] = None):
-        return P.prep_renders([Image.open(p) for p in paths], qwen_path=self.qwen, views=views)
+    def prep_renders(self, paths: Sequence[str], views: Optional[Sequence[int]] = None, dino_size: int = 512):
+        return P.prep_renders([Image.open(p) for p in paths], qwen_path=self.qwen, views=views, dino_size=dino_size)
 
     def prep_text(self, caption: str, sha: Optional[str] = None, caption_index: int = 0):
         t = template_index(sha, caption_index) if sha else 0
@@ -82,11 +94,16 @@ class Pipeline:
 
     # ── generation ──
     @torch.no_grad()
-    def generate(self, prep: Dict, seed: int = 0, k0: int = 7) -> Latents:
+    def generate(self, prep: Dict, seed: int = 0, k0: int = 7, *, prep_1024: Optional[Dict] = None,
+                 resolution: int = 1024, max_num_tokens: int = 49152) -> Latents:
         record = self.encoder.encode([prep])[0]
         mod = prep["modality"]
         if self.kind == "separate":
             return run_cascade(self.towers, self.dec, self.stats, record, preset_for(mod), seed=seed)
+        if self.kind == "cascade_1024":
+            rec_hr = self.encoder.encode([prep_1024])[0] if prep_1024 is not None else record
+            return run_cascade_1024(self.towers, self.dec, self.stats, record, rec_hr, preset_for(mod),
+                                    seed=seed, resolution=resolution, max_num_tokens=max_num_tokens)
         from .unified import UnifiedSampler
         bundle, mode, opts = self.sampler
         smp = UnifiedSampler(bundle, self.dec.ss, preset_for(mod, unified=True), opts)
@@ -109,9 +126,10 @@ class Pipeline:
     def export(self, lat: Latents, out_dir: str, name: str = "full") -> Dict[str, str]:
         import trimesh
         os.makedirs(out_dir, exist_ok=True)
-        mw = decode(self.dec.shape, self.dec.tex, lat)
-        files = {"glb": export_glb(mw, os.path.join(out_dir, f"{name}.glb")),
-                 "obj": export_shape_obj(mw, os.path.join(out_dir, "shape.obj"))}
+        mw = decode(self.dec.shape, self.dec.tex if lat.tex_raw.numel() else None, lat)
+        files = {"obj": export_shape_obj(mw, os.path.join(out_dir, "shape.obj"))}
+        if hasattr(mw, "attrs"):
+            files["glb"] = export_glb(mw, os.path.join(out_dir, f"{name}.glb"))
         v = mw.vertices.detach().cpu().numpy()[:, [0, 2, 1]].copy()   # the suite's shape.glb convention: [x, z, -y]
         v[:, 2] *= -1
         trimesh.Trimesh(vertices=v, faces=mw.faces.detach().cpu().numpy(), process=False).export(

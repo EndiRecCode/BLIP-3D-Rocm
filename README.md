@@ -72,7 +72,7 @@ concepts that real collections lack).
 - [x] blip3d-test200 / val200 benchmark ([data](https://huggingface.co/datasets/weikaih/BLIP-3D-data/tree/main/benchmark)) and scoring code ([benchmark/](benchmark/README.md))
 - [x] Interactive Gradio demo ([Hugging Face Space](https://huggingface.co/spaces/weikaih/BLIP-3D) & local `app.py`)
 - [x] Project page ([weikaih04.github.io/blip3d](https://weikaih04.github.io/blip3d/))
-- [ ] 1024³ cascaded checkpoint high-resolution 3D asset generation
+- [x] 1024³ cascaded checkpoint high-resolution 3D asset generation ([`shape_1024_ema/` & `tex_1024_ema/`](https://huggingface.co/weikaih/BLIP-3D))
 
 
 ## 🎮 Interactive Demo
@@ -131,28 +131,32 @@ python app.py --separate SS_CKPT SHAPE_CKPT TEX_CKPT
 
 ## 📦 Pretrained Weights
 
-The three-flow model is on the Hugging Face Hub: [**weikaih/BLIP-3D**](https://huggingface.co/weikaih/BLIP-3D) (`ss_ema/`, `shape_ema/`, `tex_ema/`: EMA weights at 300k steps; pass these three folders to `Pipeline.separate`).
+Pretrained checkpoints are on the Hugging Face Hub: [**weikaih/BLIP-3D**](https://huggingface.co/weikaih/BLIP-3D).
 
-| Model | Input | Flows | Link |
-| :--- | :--- | :--- | :--- |
-| **BLIP-3D** (three flows) | text, image, multi-image | structure 64³ → shape 512³ → material 512³ | [weikaih/BLIP-3D](https://huggingface.co/weikaih/BLIP-3D) |
+| Model | Input | Flows | Folders | Link |
+| :--- | :--- | :--- | :--- | :--- |
+| **BLIP-3D (512³)** | text, image, multi-image | structure 64³ → shape 512³ → material 512³ | `ss_ema/`, `shape_ema/`, `tex_ema/` | [weikaih/BLIP-3D](https://huggingface.co/weikaih/BLIP-3D) |
+| **BLIP-3D (1024³)** | text, image, multi-image | structure 64³ → shape 512³ → shape 1024³ → material 1024³ | `ss_ema/`, `shape_ema/`, `shape_1024_ema/`, `tex_1024_ema/` | [weikaih/BLIP-3D](https://huggingface.co/weikaih/BLIP-3D) |
 
 
 ## 🚀 Usage
 
-All three kinds of input go through the same script and the same pipeline. `--separate` takes the three flow
-checkpoints; `--unified CKPT` runs the single unified model instead.
+All three kinds of input go through the same script and the same pipeline. `--separate` runs the 512³ three-flow cascade; `--cascade-1024` runs the 1024³ cascade (`ss_ema` → `shape_ema` → `shape_1024_ema` → `tex_1024_ema`); `--unified CKPT` runs the single unified model instead.
 
 ### 1. Text to 3D
 
 ```sh
+# 512³ cascade
 python tools/infer.py --text "a red wooden chair" --out out/chair --separate SS_CKPT SHAPE_CKPT TEX_CKPT
+
+# 1024³ cascade
+python tools/infer.py --text "a red wooden chair" --out out/chair_1024 --cascade-1024 SS_CKPT SHAPE_CKPT SHAPE_1024_CKPT TEX_1024_CKPT
 ```
 
 ### 2. Image to 3D
 
 ```sh
-python tools/infer.py --image photo.png --out out/x --separate SS_CKPT SHAPE_CKPT TEX_CKPT
+python tools/infer.py --image photo.png --out out/x --cascade-1024 SS_CKPT SHAPE_CKPT SHAPE_1024_CKPT TEX_1024_CKPT
 ```
 
 The image must be RGBA with the object on a transparent background. Background removal is not built in.
@@ -160,7 +164,7 @@ The image must be RGBA with the object on a transparent background. Background r
 ### 3. Multi-Image to 3D
 
 ```sh
-python tools/infer.py --image a.png b.png c.png --out out/y --separate SS_CKPT SHAPE_CKPT TEX_CKPT
+python tools/infer.py --image a.png b.png c.png --out out/y --cascade-1024 SS_CKPT SHAPE_CKPT SHAPE_1024_CKPT TEX_1024_CKPT
 ```
 
 Two to four views of the same object, in any order and without camera poses.
@@ -169,17 +173,18 @@ Two to four views of the same object, in any order and without camera poses.
 
 * `--text` / `--image`: the prompt, or one to four RGBA images.
 * `--out`: output directory.
-* `--separate SS SHAPE TEX` / `--unified CKPT`: which model to run.
+* `--separate SS SHAPE TEX` / `--cascade-1024 SS SHAPE SHAPE_1024 TEX_1024` / `--unified CKPT`: which model to run (`TEX_1024=none` for geometry only).
+* `--resolution` / `--max-num-tokens` / `--hr-dino-size`: 1024³ cascade resolution (default `1024`), sparse token budget (default `49152`), and single-image high-res DINO input size (default `1024`).
 * `--mode`: sampler of the unified model, `refine` (default), `joint` or `interleave`.
 * `--seed`: sampling seed (default 0).
 
 Sampler settings are chosen from the input type (`blip3d/infer/presets.py`); every stage runs 24 steps:
 
-| Stage | Image input (cfg, guidance interval) | Text input (cfg, guidance interval) |
+| Stage | Image input (cfg, rescale, interval) | Text input (cfg, rescale, interval) |
 |---|---|---|
-| Sparse structure | 7.5, [0.6, 1.0] | 10.0, [0.6, 1.0] |
-| Shape | 7.5, [0.6, 1.0] | 7.5, [0.6, 1.0] |
-| Texture | 2.0, [0.9, 1.0] | 7.5, [0.9, 1.0] |
+| Sparse structure | 7.5, 0.7, [0.6, 1.0] | 10.0, 0.7, [0.6, 1.0] |
+| Shape | 7.5, 0.5, [0.6, 1.0] | 7.5, 0.5, [0.6, 1.0] |
+| Texture | 2.0, 0.7, [0.9, 1.0] | 3.0, 0.7, [0.9, 1.0] |
 
 The released TRELLIS.2 settings (`RELEASED_SS`, `RELEASED_SHAPE`, `RELEASED_TEX`, 12 steps) stay in the same file for
 reproducing earlier numbers.
@@ -234,7 +239,8 @@ Image-to-3D on blip3d-test200 (200 held-out assets, scored against the reference
 
 | Method | CD ↓ | F@0.01 ↑ | F@0.05 ↑ | LPIPS ↓ | PSNR ↑ |
 |---|---|---|---|---|---|
-| **BLIP-3D** | **.0248** | **.654** | **.960** | **.165** | **16.04** |
+| **BLIP-3D (1024³)** | **.0248** | **.656** | **.961** | **.160** | 15.93 |
+| **BLIP-3D (512³)** | **.0248** | .654 | .960 | .165 | **16.04** |
 | TRELLIS.2 | .0284 | .624 | .948 | .191 | 15.18 |
 | Hunyuan3D 2.1 | .0328 | .584 | .931 | .212 | 13.88 |
 

@@ -60,6 +60,27 @@ def occ_to_coords(ss_decoder, z: torch.Tensor, *, max_voxels: Optional[int] = No
 
 
 @torch.no_grad()
+def upsample_shape_coords(shape_dec, coords_lr: torch.Tensor, shape_lr_raw: torch.Tensor, *,
+                          lr_resolution: int = 512, resolution: int = 1024,
+                          max_num_tokens: int = 49152) -> Tuple[torch.Tensor, int]:
+    """TRELLIS.2 cascaded upsample: 32³ shape latent -> shape_dec.upsample(..., 4) -> quantized 64³ (or 96³) coords."""
+    from trellis2.modules import sparse as sp
+    slat_lr = sp.SparseTensor(shape_lr_raw.float(), coords_lr.cuda())
+    hr_coords = shape_dec.upsample(slat_lr, upsample_times=4)
+    hr_res = int(resolution)
+    while True:
+        quant = torch.cat([
+            hr_coords[:, :1],
+            ((hr_coords[:, 1:] + 0.5) / float(lr_resolution) * (hr_res // 16)).int(),
+        ], dim=1)
+        coords = quant.unique(dim=0)
+        if coords.shape[0] < max_num_tokens or hr_res <= 1024:
+            break
+        hr_res -= 128
+    return coords, hr_res
+
+
+@torch.no_grad()
 def sample_shape(flow, cond, uncond, coords, p: StageParams, seed: int):
     """Separate shape tower on given coords: fp32 noise, flow in its own layout (no autocast), fp32 guidance."""
     from trellis2.modules import sparse as sp
