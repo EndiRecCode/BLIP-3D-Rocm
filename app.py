@@ -33,10 +33,11 @@ import torch  # noqa: E402
 from blip3d.cond import prep as P  # noqa: E402
 from dataclasses import replace  # noqa: E402
 
-from blip3d.infer.cascade import run_cascade  # noqa: E402
+from blip3d.infer.cascade import run_cascade, run_cascade_1024  # noqa: E402
 from blip3d.infer.export import decode  # noqa: E402
 from blip3d.infer.pipeline import Pipeline  # noqa: E402
 from blip3d.infer.presets import preset_for  # noqa: E402
+from blip3d.models.flows import load_tower  # noqa: E402
 
 MAX_SEED = 2**31 - 1
 OUT_ROOT = os.path.join(tempfile.gettempdir(), "blip3d_demo")
@@ -372,19 +373,26 @@ def _prune_outputs(max_keep: int = 24):
         pass
 
 
-def _run(prep, seed: int, req: gr.Request | None, knobs=None, export=DEFAULT_EXPORT):
+def _run(prep, seed: int, req: gr.Request | None, knobs=None, export=DEFAULT_EXPORT,
+         resolution: str = "512³", prep_1024=None):
     if PIPE is None:
         raise Notice("The model is still loading. Try again in a minute.")
+    use_1024 = str(resolution).startswith("1024")
+    if use_1024 and ("shape_1024" not in PIPE.towers or "tex_1024" not in PIPE.towers):
+        raise Notice("1024³ checkpoints are not loaded on this server. Switch to 512³.")
     _prune_outputs()
     d = os.path.join(OUT_ROOT, uuid.uuid4().hex[:12])
     os.makedirs(d, exist_ok=True)
     t0 = time.time()
     with LOCK:
-        if knobs is None:
-            lat = PIPE.generate(prep, seed=int(seed))
+        preset = preset_for(prep["modality"]) if knobs is None else _preset(prep["modality"], knobs)
+        record = PIPE.encoder.encode([prep])[0]
+        if use_1024:
+            rec_hr = PIPE.encoder.encode([prep_1024])[0] if prep_1024 is not None else record
+            lat = run_cascade_1024(PIPE.towers, PIPE.dec, PIPE.stats, record, rec_hr, preset,
+                                   seed=int(seed), resolution=1024)
         else:
-            record = PIPE.encoder.encode([prep])[0]
-            lat = run_cascade(PIPE.towers, PIPE.dec, PIPE.stats, record, _preset(prep["modality"], knobs), seed=int(seed))
+            lat = run_cascade(PIPE.towers, PIPE.dec, PIPE.stats, record, preset, seed=int(seed))
         if lat.coords.shape[0] == 0:
             raise Notice("The model produced an empty structure. Try another seed.")
         mw = decode(PIPE.dec.shape, PIPE.dec.tex, lat)
@@ -392,16 +400,18 @@ def _run(prep, seed: int, req: gr.Request | None, knobs=None, export=DEFAULT_EXP
         n_faces = int(mw.faces.shape[0]); del mw
         torch.cuda.empty_cache()
     secs = time.time() - t0
-    status = f"Generated in {secs:.0f} s · seed {int(seed)} · {min(n_faces, int(export[0])):,} faces, {int(export[1])} px textures"
+    tag = "1024³" if use_1024 else "512³"
+    status = f"Generated ({tag}) in {secs:.0f} s · seed {int(seed)} · {min(n_faces, int(export[0])):,} faces, {int(export[1])} px textures"
     return viewer_html(glb), gr.update(value=glb, interactive=True), status
 
 
-def gen_image(img, seed, randomize, request: gr.Request, knobs=None, export=DEFAULT_EXPORT):
+def gen_image(img, seed, randomize, request: gr.Request, knobs=None, export=DEFAULT_EXPORT, resolution: str = "512³"):
     if img is None:
         raise Notice("Upload an image first.")
     seed = np.random.randint(0, MAX_SEED) if randomize else seed
     prep = P.prep_render(img, qwen_path=PIPE.qwen)
-    return (*_run(prep, seed, request, knobs, export), seed)
+    prep_1024 = P.prep_render(img, qwen_path=PIPE.qwen, dino_size=1024) if str(resolution).startswith("1024") else None
+    return (*_run(prep, seed, request, knobs, export, resolution=resolution, prep_1024=prep_1024), seed)
 
 
 def _is_prepped_rgba(img: Image.Image) -> bool:
@@ -443,7 +453,7 @@ def _discover_examples(examples_dir: str | None):
     return img_ex, mv_ex
 
 
-def gen_multi(gallery, seed, randomize, request: gr.Request, knobs=None, export=DEFAULT_EXPORT):
+def gen_multi(gallery, seed, randomize, request: gr.Request, knobs=None, export=DEFAULT_EXPORT, resolution: str = "512³"):
     imgs = []
     for g in (gallery or []):
         im = Image.open(_gallery_path(g))
@@ -452,15 +462,15 @@ def gen_multi(gallery, seed, randomize, request: gr.Request, knobs=None, export=
         raise Notice("Upload two to four views of the same object.")
     seed = np.random.randint(0, MAX_SEED) if randomize else seed
     prep = P.prep_renders(imgs, qwen_path=PIPE.qwen)
-    return (*_run(prep, seed, request, knobs, export), seed)
+    return (*_run(prep, seed, request, knobs, export, resolution=resolution), seed)
 
 
-def gen_text(prompt, seed, randomize, request: gr.Request, knobs=None, export=DEFAULT_EXPORT):
+def gen_text(prompt, seed, randomize, request: gr.Request, knobs=None, export=DEFAULT_EXPORT, resolution: str = "512³"):
     if not prompt or not prompt.strip():
         raise Notice("Write a prompt first.")
     seed = np.random.randint(0, MAX_SEED) if randomize else seed
     prep = P.prep_text(prompt.strip(), qwen_path=PIPE.qwen, template=0)
-    return (*_run(prep, seed, request, knobs, export), seed)
+    return (*_run(prep, seed, request, knobs, export, resolution=resolution), seed)
 
 
 # ── page ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -521,7 +531,7 @@ def _theme():
                           font=[gr.themes.GoogleFont("Inter Tight"), "system-ui", "sans-serif"])
 
 
-def build(examples_dir: str | None):
+def build(examples_dir: str | None, *, has_1024: bool = False):
     img_ex, mv_ex = _discover_examples(examples_dir)
     img_examples = mv_ds = None
     with gr.Blocks(title="BLIP-3D", analytics_enabled=False) as demo:  # gradio 6: theme/css/head go to launch()
@@ -556,6 +566,8 @@ def build(examples_dir: str | None):
                     with gr.Tab("Text", id="text") as t_txt:
                         txt = gr.Textbox(label="Prompt", lines=4, placeholder="Describe one object…")
                         txt_examples = gr.Examples([[p] for p in EXAMPLE_PROMPTS], inputs=[txt], label="Examples")
+                res = gr.Radio(["512³", "1024³"], value="1024³" if has_1024 else "512³",
+                               label="Resolution", visible=has_1024)
                 with gr.Accordion("Settings", open=False):
                     with gr.Row():
                         seed = gr.Slider(0, MAX_SEED, value=0, step=1, label="Seed")
@@ -602,24 +614,25 @@ def build(examples_dir: str | None):
         t_mv.select(lambda: defaults("multi"), outputs=[mode, *knobs])
         t_txt.select(lambda: defaults("text"), outputs=[mode, *knobs])
 
-        def dispatch(m, i, g, t, s, r, k1, k2, k3, k4, k5, k6, nf, tr, rm, request: gr.Request):
+        def dispatch(m, i, g, t, res_val, s, r, k1, k2, k3, k4, k5, k6, nf, tr, rm, request: gr.Request):
             kn, ex = (k1, k2, k3, k4, k5, k6), (nf, tr, rm)
             try:
                 if PIPE is None:
                     raise Notice("The model is still loading. Try again in a minute.")
                 if m == "image":
-                    return gen_image(i if (i is None or _is_prepped_rgba(i)) else preprocess(i), s, r, request, kn, ex)
+                    return gen_image(i if (i is None or _is_prepped_rgba(i)) else preprocess(i), s, r, request, kn, ex, res_val)
                 if m == "multi":
-                    return gen_multi(g, s, r, request, kn, ex)
-                return gen_text(t, s, r, request, kn, ex)
+                    return gen_multi(g, s, r, request, kn, ex, res_val)
+                return gen_text(t, s, r, request, kn, ex, res_val)
             except Notice as e:
                 gr.Warning(str(e))
                 return gr.update(), gr.update(), str(e), gr.update()
 
         demo.load(lambda: "Model is loading, a few minutes after a restart" if PIPE is None else "Ready",
                   outputs=status)
-        go.click(lambda: ("Generating… about a minute", gr.update(interactive=False)), outputs=[status, dl]).then(
-            dispatch, inputs=[mode, img, gal, txt, seed, rnd, *knobs, faces, texres, remesh], outputs=[view, dl, status, seed],
+        go.click(lambda rv: (f"Generating ({rv})… about 1–2 minutes" if str(rv).startswith("1024") else "Generating… about a minute",
+                             gr.update(interactive=False)), inputs=[res], outputs=[status, dl]).then(
+            dispatch, inputs=[mode, img, gal, txt, res, seed, rnd, *knobs, faces, texres, remesh], outputs=[view, dl, status, seed],
             concurrency_limit=1)
     return demo
 
@@ -627,6 +640,8 @@ def build(examples_dir: str | None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--separate", nargs=3, metavar=("SS", "SHAPE", "TEX"), required=True)
+    ap.add_argument("--cascade-1024", nargs=2, metavar=("SHAPE_1024", "TEX_1024"), default=None,
+                    help="optional 1024³ shape & texture checkpoints to enable the 1024³ resolution toggle")
     ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--share", action="store_true")
     ap.add_argument("--examples", default=None, help="folder of example images")
@@ -637,10 +652,13 @@ def main():
     _prepare_envs()
     # Start the server before loading the weights: gradio gives its server thread 5 s to come up, which a process
     # busy loading ~10 GB from a network filesystem can miss.
-    demo = build(a.examples).queue(max_size=20)
+    demo = build(a.examples, has_1024=bool(a.cascade_1024)).queue(max_size=20)
     demo.launch(server_name="0.0.0.0", server_port=a.port, share=a.share, allowed_paths=[OUT_ROOT] + ([os.path.abspath(a.examples)] if a.examples else []), footer_links=["gradio", "settings"],
                 theme=_theme(), css=CSS, head=HEAD, prevent_thread_lock=True)
     PIPE = Pipeline.separate(*a.separate)
+    if a.cascade_1024:
+        PIPE.towers["shape_1024"] = load_tower("shape", a.cascade_1024[0], device=PIPE.device, layout="released", resolution=1024)
+        PIPE.towers["tex_1024"] = load_tower("tex", a.cascade_1024[1], device=PIPE.device, layout="released", resolution=1024)
     print("MODEL_READY", flush=True)
     demo.block_thread()
 
