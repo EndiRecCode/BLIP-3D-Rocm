@@ -477,48 +477,79 @@ def gen_text(prompt, seed, randomize, request: gr.Request, knobs=None, export=DE
 HEAD = """
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
 <script>
+document.documentElement.classList.add('dark');
+document.addEventListener('DOMContentLoaded', () => document.body.classList.add('dark'));
 function b3dEnv(btn, url) {
   const box = btn.closest('.viewer'); box.querySelector('model-viewer').environmentImage = url;
   box.querySelectorAll('.env-btn').forEach(b => b.classList.toggle('on', b === btn));
 }
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Tilt+Neon&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 """
 
 CSS = """
-:root { --ink:#16181d; --muted:#6b7080; --line:#e6e7eb; --panel:#ffffff; --ground:#f6f6f4; --accent:#2f5bea; }
-.dark { --ink:#eceef2; --muted:#9aa0ad; --line:#2a2d34; --panel:#17191e; --ground:#0f1013; --accent:#7b9bff; }
-body, .gradio-container { background: var(--ground) !important; font-family: 'Inter Tight', system-ui, sans-serif !important; }
+:root, .dark {
+  --ink:#f1f4f9; --muted:#98a3b8; --line:rgba(255,255,255,0.10);
+  --panel:rgba(16,20,29,0.84); --panel-solid:#10141d; --ground:#07090d;
+  --teal:#38d9e8; --coral:#ff7b54; --accent:#38d9e8;
+  --body-background-fill:#07090d !important;
+  --background-fill-primary:#10141d !important;
+  --background-fill-secondary:#0b0e15 !important;
+  --block-background-fill:rgba(16,20,29,0.84) !important;
+  --block-border-color:rgba(255,255,255,0.10) !important;
+  --body-text-color:#f1f4f9 !important;
+  --body-text-color-subdued:#98a3b8 !important;
+  --block-label-text-color:#cbd5e1 !important;
+  --input-background-fill:#0b0e15 !important;
+  --input-border-color:rgba(255,255,255,0.14) !important;
+  --border-color-primary:rgba(255,255,255,0.10) !important;
+}
+html, body, .gradio-container {
+  background:
+    radial-gradient(60% 45% at 12% 8%, rgba(56, 217, 232, 0.13), transparent 65%),
+    radial-gradient(55% 45% at 88% 12%, rgba(255, 123, 84, 0.11), transparent 65%),
+    radial-gradient(50% 40% at 50% 65%, rgba(120, 100, 255, 0.06), transparent 70%),
+    #07090d !important;
+  background-attachment: fixed !important;
+  color: var(--ink) !important;
+  font-family: 'Inter Tight', system-ui, sans-serif !important;
+}
 .gradio-container { max-width: 1240px !important; margin: 0 auto !important; padding: 28px 20px 40px !important; }
 footer { display: none !important; }
 #hdr { display:flex; align-items:baseline; justify-content:space-between; gap:16px; flex-wrap:wrap;
        padding: 4px 2px 22px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
-#hdr h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); margin: 0; }
-#hdr p { color: var(--muted); margin: 4px 0 0; font-size: 14.5px; }
-#hdr .links a { color: var(--muted); font-size: 13.5px; text-decoration: none; margin-left: 18px; }
-#hdr .links a:hover { color: var(--ink); }
-.card { background: var(--panel) !important; border: 1px solid var(--line) !important; border-radius: 14px !important;
-        padding: 18px !important; box-shadow: none !important; }
-#gen { background: var(--ink) !important; color: var(--panel) !important; border: none !important; border-radius: 10px !important;
-       font-weight: 600 !important; font-size: 15px !important; height: 46px; }
-#gen:hover { opacity: .88; }
-.viewer { height: 560px; border-radius: 12px; overflow: hidden;
-          background: radial-gradient(120% 90% at 50% 35%, var(--panel) 0%, var(--ground) 100%); }
+#hdr h1 { font-family: 'Tilt Neon', 'Inter Tight', sans-serif; font-size: 32px; font-weight: 400;
+          letter-spacing: 0.02em; margin: 0; }
+#hdr .neon-blip { color: #ffe3f3; text-shadow: 0 0 6px rgba(255, 68, 172, 0.9), 0 0 18px rgba(255, 68, 172, 0.55); }
+#hdr .neon-3d { color: #ddfaff; text-shadow: 0 0 6px rgba(44, 224, 255, 0.9), 0 0 18px rgba(44, 224, 255, 0.55); }
+#hdr p { color: var(--muted); margin: 6px 0 0; font-size: 14.5px; }
+#hdr .links a { color: var(--muted); font-size: 13.5px; text-decoration: none; margin-left: 18px; transition: color .18s; }
+#hdr .links a:hover { color: var(--teal); }
+.card { background: var(--panel) !important; border: 1px solid var(--line) !important; border-radius: 16px !important;
+        padding: 18px !important; box-shadow: 0 12px 40px rgba(0,0,0,0.35) !important; backdrop-filter: blur(12px); }
+#gen { background: linear-gradient(135deg, #38d9e8 0%, #6ea8ff 52%, #ff7b54 100%) !important;
+       color: #07090d !important; border: none !important; border-radius: 10px !important;
+       font-weight: 600 !important; font-size: 15px !important; height: 46px;
+       box-shadow: 0 0 22px rgba(56, 217, 232, 0.28) !important; }
+#gen:hover { filter: brightness(1.08); }
+.viewer { height: 560px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line);
+          background: radial-gradient(ellipse 85% 65% at 50% 42%, rgba(255,255,255,0.035) 0%, rgba(0,0,0,0) 70%),
+                      linear-gradient(108deg, #0a2228 0%, #090b10 48%, #25120c 100%); }
 .viewer.empty { display:flex; align-items:center; justify-content:center; color: var(--muted); }
 .viewer .hint { text-align:center; } .viewer .hint p { margin-top: 10px; font-size: 14px; }
 #note p { font-size: 12.5px; color: var(--muted); margin: 2px 0 0; }
 #status { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--muted); min-height: 20px; }
 #status textarea, #status input { background: transparent !important; border: none !important; box-shadow:none !important;
        font-family: 'JetBrains Mono', monospace !important; font-size: 12.5px !important; color: var(--muted) !important; padding: 0 !important; }
-.tab-nav button { font-weight: 500 !important; }
+.tab-nav button { font-weight: 500 !important; color: var(--muted) !important; }
+.tab-nav button.selected { color: var(--ink) !important; border-color: var(--teal) !important; }
 .viewer.lit { position: relative; background: #000; }
 .env-row { position: absolute; left: 0; right: 0; bottom: 14px; display: flex; gap: 8px; justify-content: center; }
 .env-btn { font: 500 12.5px 'Inter Tight', sans-serif; text-transform: capitalize; color: #cfd2d8; background: rgba(255,255,255,.08);
            border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
 .env-btn:hover { background: rgba(255,255,255,.16); } .env-btn.on { color: #000; background: #fff; border-color: #fff; }
-.gallery-item img, .samples img { background: radial-gradient(circle, #eef0f4 0%, #dfe3ea 100%); border-radius: 6px; }
-.dark .gallery-item img, .dark .samples img { background: radial-gradient(circle, #2a2f3a 0%, #1c1f26 100%); }
+.gallery-item img, .samples img { background: radial-gradient(circle, #222836 0%, #141822 100%); border-radius: 6px; }
 #mv-gal .grid-wrap { padding: 38px 8px 8px !important; scrollbar-width: thin; scrollbar-color: #3a3f4b transparent; }
 #mv-gal .grid-container { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px !important; }
 #mv-gal .thumbnail-item { aspect-ratio: 1 / 1; }
@@ -535,8 +566,8 @@ def build(examples_dir: str | None, *, has_1024: bool = False):
     img_ex, mv_ex = _discover_examples(examples_dir)
     img_examples = mv_ds = None
     with gr.Blocks(title="BLIP-3D", analytics_enabled=False) as demo:  # gradio 6: theme/css/head go to launch()
-        gr.HTML("""<div id="hdr"><div><h1>BLIP-3D</h1>
-          <p>One model for image, multi-image and text to 3D, with PBR materials.</p></div>
+        gr.HTML("""<div id="hdr"><div><h1><span class="neon-blip">BLIP</span><span class="neon-3d">-3D</span></h1>
+          <p>One model for 512³ &amp; 1024³ image, multi-image and text to 3D, with full PBR materials.</p></div>
           <div class="links"><a href="https://weikaih04.github.io/blip3d/" target="_blank">Project</a>
           <a href="https://arxiv.org/abs/2612.04855" target="_blank">Paper</a>
           <a href="https://github.com/SalesforceAIResearch/BLIP-3D" target="_blank">Code</a>
