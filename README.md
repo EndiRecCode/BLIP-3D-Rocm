@@ -183,7 +183,7 @@ Sampler settings are chosen from the input type (`blip3d/infer/presets.py`); eve
 | Stage | Image input (cfg, rescale, interval) | Text input (cfg, rescale, interval) |
 |---|---|---|
 | Sparse structure | 7.5, 0.7, [0.6, 1.0] | 10.0, 0.7, [0.6, 1.0] |
-| Shape | 7.5, 0.5, [0.6, 1.0] | 7.5, 0.5, [0.6, 1.0] |
+| Shape | 3.0, 0.7, [0.6, 1.0] | 3.0, 0.7, [0.6, 1.0] |
 | Texture | 2.0, 0.7, [0.9, 1.0] | 3.0, 0.7, [0.9, 1.0] |
 
 The released TRELLIS.2 settings (`RELEASED_SS`, `RELEASED_SHAPE`, `RELEASED_TEX`, 12 steps) stay in the same file for

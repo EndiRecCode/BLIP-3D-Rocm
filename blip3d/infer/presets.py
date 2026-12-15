@@ -41,11 +41,10 @@ TEXT_TEX = StageParams(24, 3.0, 0.7, (0.9, 1.0), 5.0)
 # image path texture: high-noise CFG window [0.9, 1.0], cfg 2.0 / rescale 0.7 (balanced brightness & PBR saturation).
 # RELEASED_TEX is kept for reproducing earlier numbers.
 IMAGE_TEX = StageParams(24, 2.0, 0.7, (0.9, 1.0), 5.0)
-# 24 steps for every stage (2026-11-24, user decision for a uniform sampler): on val200 image (experiments/sampler_e2e
-# C/E/F) SS 24 and shape 24 do not change Chamfer / F-score significantly; shape 24 makes the median normal consistency
-# slightly worse (p<0.001) and adds ~10-15 s per asset. RELEASED_SS / RELEASED_SHAPE stay for reproducing earlier numbers.
+# 24 steps for every stage; shape uses cfg 3.0 / rescale 0.7 to avoid high-CFG surface pitting/holes
+# on both 512³ and 1024³ (RELEASED_SS / RELEASED_SHAPE stay for reproducing earlier numbers).
 IMAGE_SS = replace(RELEASED_SS, steps=24)
-SHAPE_24 = replace(RELEASED_SHAPE, steps=24)
+SHAPE_24 = StageParams(24, 3.0, 0.7, (0.6, 1.0), 3.0)
 
 
 @dataclass(frozen=True)
