@@ -184,6 +184,8 @@ Sampler settings are chosen from the input type (`blip3d/infer/presets.py`); eve
 |---|---|---|
 | Sparse structure | 7.5, 0.7, [0.6, 1.0] | 10.0, 0.7, [0.6, 1.0] |
 | Shape | 3.0, 0.7, [0.6, 1.0] | 3.0, 0.7, [0.6, 1.0] |
+
+In the 1024³ cascade the 512³ shape stage keeps cfg 7.5 / rescale 0.5; the 1024³ shape stage uses the values above.
 | Texture | 2.0, 0.7, [0.9, 1.0] | 3.0, 0.7, [0.9, 1.0] |
 
 The released TRELLIS.2 settings (`RELEASED_SS`, `RELEASED_SHAPE`, `RELEASED_TEX`, 12 steps) stay in the same file for

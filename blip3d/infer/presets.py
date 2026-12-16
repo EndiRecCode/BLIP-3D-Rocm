@@ -45,6 +45,10 @@ IMAGE_TEX = StageParams(24, 2.0, 0.7, (0.9, 1.0), 5.0)
 # on both 512³ and 1024³ (RELEASED_SS / RELEASED_SHAPE stay for reproducing earlier numbers).
 IMAGE_SS = replace(RELEASED_SS, steps=24)
 SHAPE_24 = StageParams(24, 3.0, 0.7, (0.6, 1.0), 3.0)
+# 1024³ cascade: its 512³ shape stage keeps cfg 7.5 / rescale 0.5 (24 steps); only the 1024³ shape stage uses
+# SHAPE_24. On test200 this pairing keeps CD/F-score unchanged and improves NC and holes; running 3.0 on both
+# stages lowers F@0.02 slightly.
+CASCADE_1024_SHAPE_512 = replace(RELEASED_SHAPE, steps=24)
 
 
 @dataclass(frozen=True)

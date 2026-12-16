@@ -24,7 +24,7 @@ from ..cond.assemble import cond_uncond
 from ..models.decoders import Decoders, LatentStats
 from ..models.flows import Tower
 from .export import Latents
-from .presets import Preset
+from .presets import CASCADE_1024_SHAPE_512, Preset
 from .stages import occ_to_coords, sample_shape, sample_ss_released, sample_tex, upsample_shape_coords
 
 
@@ -60,7 +60,7 @@ def run_cascade_1024(towers: Dict[str, Tower], dec: Decoders, stats: LatentStats
     if info["empty"]:
         return Latents(coords_lr, torch.empty(0, 32), torch.empty(0, 32), info, resolution=resolution)
     c, u = _cu(towers["shape"], record_512, preset)
-    shape_lr = sample_shape(towers["shape"].flow, c, u, coords_lr, preset.shape, seed).feats.float() * stats.shape_std + stats.shape_mean
+    shape_lr = sample_shape(towers["shape"].flow, c, u, coords_lr, CASCADE_1024_SHAPE_512, seed).feats.float() * stats.shape_std + stats.shape_mean
     coords_hr, hr_res = upsample_shape_coords(dec.shape, coords_lr, shape_lr, lr_resolution=512,
                                               resolution=resolution, max_num_tokens=max_num_tokens)
     info["voxels_lr"] = int(coords_lr.shape[0])
