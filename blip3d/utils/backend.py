@@ -1,3 +1,4 @@
+# Modified for the ROCm inference port; see docs/ROCM.md.
 # Copyright (c) 2026, Salesforce, Inc.
 # SPDX-License-Identifier: CC-BY-NC-4.0
 #
@@ -52,7 +53,18 @@ def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None
         return
     if "trellis2" in sys.modules:
         raise RuntimeError("trellis2 was imported before blip3d.utils.backend.setup(); its backends are already fixed")
+    import torch
+    portable = bool(torch.version.hip) or os.environ.get("BLIP3D_TEST_PORTABLE") == "1"
+    if portable and not (TRELLIS2_ROOT / "trellis2/modules/sparse/conv/conv_portable.py").is_file():
+        raise RuntimeError("missing portable adapters: bash tools/setup_third_party.sh --portable")
+    if portable and purpose != "eval":
+        raise NotImplementedError("the ROCm reference backend is inference-only")
     env = dict(_PURPOSE[purpose])
+    if portable:
+        if attn not in (None, "sdpa"):
+            raise ValueError("ROCm inference requires sdpa")
+        env.update(ATTN_BACKEND="sdpa", SPARSE_ATTN_BACKEND="sdpa",
+                   SPARSE_CONV_BACKEND="portable", FUSED_MODULATE="0")
     if attn is not None:
         env["ATTN_BACKEND"] = attn
     for k, v in env.items():
@@ -66,7 +78,7 @@ def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None
         sys.path.insert(0, str(TRELLIS2_ROOT))
     # nvdiffrast JIT-compiles a CUDA extension on first import; point it at the conda env's headers.
     inc = os.path.join(sys.prefix, "targets", "x86_64-linux", "include")
-    if os.path.isdir(inc):
+    if not portable and os.path.isdir(inc):
         os.environ.setdefault("CUDA_HOME", sys.prefix)
         os.environ["CPATH"] = inc + ":" + os.environ.get("CPATH", "")
     _check_user_site()

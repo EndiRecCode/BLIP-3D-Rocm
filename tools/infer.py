@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 # Copyright (c) 2026, Salesforce, Inc.
+# Modified in the ROCm inference fork; see docs/ROCM.md.
 # SPDX-License-Identifier: CC-BY-NC-4.0
 #
 # Licensed under the Creative Commons Attribution-NonCommercial 4.0
@@ -39,6 +40,7 @@ def main():
     src.add_argument("--text")
     src.add_argument("--image", nargs="+")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--save-latents", help="atomically save the generated latents before mesh decoding")
     m = ap.add_mutually_exclusive_group(required=True)
     m.add_argument("--separate", nargs=3, metavar=("SS", "SHAPE", "TEX"))
     m.add_argument("--unified")
@@ -73,6 +75,10 @@ def main():
         lat = pipe.generate(prep, seed=a.seed)
     if lat.info.get("empty"):
         raise SystemExit("empty sparse structure (no voxels): try another seed")
+    if a.save_latents:
+        from blip3d.rocm.recovery import write_latents
+        write_latents(lat, a.save_latents)
+        print(f"Saved sampled latents: {a.save_latents}", flush=True)
     print(pipe.export(lat, a.out))
 
 

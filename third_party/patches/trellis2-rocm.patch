@@ -1,0 +1,133 @@
+diff --git a/trellis2/models/sc_vaes/fdg_vae.py b/trellis2/models/sc_vaes/fdg_vae.py
+index 0209e69..fdbc8e6 100644
+--- a/trellis2/models/sc_vaes/fdg_vae.py
++++ b/trellis2/models/sc_vaes/fdg_vae.py
+@@ -17,7 +17,10 @@ from .sparse_unet_vae import (
+     SparseUnetVaeDecoder,
+ )
+ from ...representations import Mesh
+-from o_voxel.convert import flexible_dual_grid_to_mesh
++if sp.config.CONV == 'portable':
++    from blip3d.rocm.ops import dual_mesh as flexible_dual_grid_to_mesh
++else:
++    from o_voxel.convert import flexible_dual_grid_to_mesh
+ 
+ 
+ class FlexiDualGridVaeEncoder(SparseUnetVaeEncoder):
+diff --git a/trellis2/modules/sparse/attention/full_attn.py b/trellis2/modules/sparse/attention/full_attn.py
+index 4eb74d2..9a37d80 100644
+--- a/trellis2/modules/sparse/attention/full_attn.py
++++ b/trellis2/modules/sparse/attention/full_attn.py
+@@ -169,7 +169,14 @@ def sparse_scaled_dot_product_attention(*args, **kwargs):
+             k = k.reshape(N * L, H, CI)     # [T_KV, H, Ci]
+             v = v.reshape(N * L, H, CO)     # [T_KV, H, Co]
+ 
+-    if config.ATTN == 'xformers':
++    if config.ATTN == 'sdpa':
++        from blip3d.rocm.ops import ragged_sdpa
++        if num_all_args == 1:
++            q, k, v = qkv.unbind(dim=1)
++        elif num_all_args == 2:
++            k, v = kv.unbind(dim=1)
++        out = ragged_sdpa(q, k, v, q_seqlen, kv_seqlen)
++    elif config.ATTN == 'xformers':
+         if 'xops' not in globals():
+             import xformers.ops as xops
+         if num_all_args == 1:
+diff --git a/trellis2/modules/sparse/attention/windowed_attn.py b/trellis2/modules/sparse/attention/windowed_attn.py
+index 0430788..55033de 100644
+--- a/trellis2/modules/sparse/attention/windowed_attn.py
++++ b/trellis2/modules/sparse/attention/windowed_attn.py
+@@ -49,7 +49,9 @@ def calc_window_partition(
+     mask = seq_lens != 0
+     seq_lens = seq_lens[mask]
+     
+-    if config.ATTN == 'xformers':
++    if config.ATTN == 'sdpa':
++        attn_func_args = {"lengths": seq_lens.tolist()}
++    elif config.ATTN == 'xformers':
+         if 'xops' not in globals():
+             import xformers.ops as xops
+         attn_func_args = {
+@@ -101,7 +103,11 @@ def sparse_windowed_scaled_dot_product_self_attention(
+                     f"SparseWindowedScaledDotProductSelfAttention: window size exceeded"
+             start += seq_lens[i]
+ 
+-    if config.ATTN == 'xformers':
++    if config.ATTN == 'sdpa':
++        from blip3d.rocm.ops import ragged_sdpa
++        lengths = attn_func_args["lengths"]
++        out = ragged_sdpa(*qkv_feats.unbind(1), lengths, lengths)
++    elif config.ATTN == 'xformers':
+         if 'xops' not in globals():
+             import xformers.ops as xops
+         q, k, v = qkv_feats.unbind(dim=1)                                               # [M, H, C]
+@@ -168,7 +174,10 @@ def sparse_windowed_scaled_dot_product_cross_attention(
+     q_feats = q.feats[q_fwd_indices]      # [M, H, C]
+     kv_feats = kv.feats[kv_fwd_indices]    # [M, 2, H, C]
+ 
+-    if config.ATTN == 'xformers':
++    if config.ATTN == 'sdpa':
++        from blip3d.rocm.ops import ragged_sdpa
++        out = ragged_sdpa(q_feats, *kv_feats.unbind(1), q_attn_func_args["lengths"], kv_attn_func_args["lengths"])
++    elif config.ATTN == 'xformers':
+         if 'xops' not in globals():
+             import xformers.ops as xops
+         k, v = kv_feats.unbind(dim=1)                                                   # [M, H, C]
+diff --git a/trellis2/modules/sparse/config.py b/trellis2/modules/sparse/config.py
+index a5f4d53..c7043bd 100644
+--- a/trellis2/modules/sparse/config.py
++++ b/trellis2/modules/sparse/config.py
+@@ -17,11 +17,11 @@ def __from_env():
+     if env_sparse_attn_backend is None:
+         env_sparse_attn_backend = os.environ.get('ATTN_BACKEND')
+ 
+-    if env_sparse_conv_backend is not None and env_sparse_conv_backend in ['none', 'spconv', 'torchsparse', 'flex_gemm']:
++    if env_sparse_conv_backend is not None and env_sparse_conv_backend in ['none', 'spconv', 'torchsparse', 'flex_gemm', 'portable']:
+         CONV = env_sparse_conv_backend
+     if env_sparse_debug is not None:
+         DEBUG = env_sparse_debug == '1'
+-    if env_sparse_attn_backend is not None and env_sparse_attn_backend in ['xformers', 'flash_attn', 'flash_attn_3']:
++    if env_sparse_attn_backend is not None and env_sparse_attn_backend in ['xformers', 'flash_attn', 'flash_attn_3', 'sdpa']:
+         ATTN = env_sparse_attn_backend
+         
+     print(f"[SPARSE] Conv backend: {CONV}; Attention backend: {ATTN}")
+@@ -30,7 +30,7 @@ def __from_env():
+ __from_env()
+     
+ 
+-def set_conv_backend(backend: Literal['none', 'spconv', 'torchsparse', 'flex_gemm']):
++def set_conv_backend(backend: Literal['none', 'spconv', 'torchsparse', 'flex_gemm', 'portable']):
+     global CONV
+     CONV = backend
+ 
+diff --git a/trellis2/modules/sparse/conv/conv_portable.py b/trellis2/modules/sparse/conv/conv_portable.py
+new file mode 100644
+index 0000000..4735fb4
+--- /dev/null
++++ b/trellis2/modules/sparse/conv/conv_portable.py
+@@ -0,0 +1,7 @@
++# ROCm inference uses the upstream parameter layout without compiled extensions.
++from blip3d.rocm.ops import sparse_conv_init as sparse_conv3d_init, sparse_conv_forward as sparse_conv3d_forward
++
++def sparse_inverse_conv3d_init(*args, **kwargs):
++    raise NotImplementedError("inverse convolution is not used by released inference models")
++
++sparse_inverse_conv3d_forward = sparse_inverse_conv3d_init
+diff --git a/trellis2/representations/mesh/base.py b/trellis2/representations/mesh/base.py
+index b70e4cc..5317630 100644
+--- a/trellis2/representations/mesh/base.py
++++ b/trellis2/representations/mesh/base.py
+@@ -1,8 +1,10 @@
+ from typing import *
+ import torch
+ from ..voxel import Voxel
+-import cumesh
+-from flex_gemm.ops.grid_sample import grid_sample_3d
++from ...modules.sparse import config as sparse_config
++if sparse_config.CONV != 'portable':
++    import cumesh
++    from flex_gemm.ops.grid_sample import grid_sample_3d
+ 
+ 
+ class Mesh:

@@ -1,3 +1,5 @@
+**Experimental AMD MI300X / ROCm inference fork:** [setup, 512³ commands, limitations and verification](docs/ROCM.md). The original NVIDIA installation below is unchanged.
+
 <a href="https://weikaih04.github.io/blip3d/assets/video/blip3d_demo.mp4"><img src="assets/teaser_video.webp" alt="Watch BLIP-3D Demo Video"></a>
 
 # BLIP-3D: Fully Open Recipe and Data for Unified Text-to-3D and Image-to-3D Generation

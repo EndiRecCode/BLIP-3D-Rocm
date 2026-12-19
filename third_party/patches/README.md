@@ -11,3 +11,5 @@ What the patch changes:
   (`FUSED_MODULATE=1`).
 - `data_toolkit/...`: data-pipeline changes used by `data_toolkit/` (see its README).
 - `o-voxel/`: build tweak, and `alphaMode BLEND` on GLB export when the predicted alpha is translucent.
+
+The separate `trellis2-rocm.patch` adds inference-only dispatch adapters for portable sparse convolution, attention, and mesh decoding. Apply with `bash tools/setup_third_party.sh --portable`. It does not modify the pinned submodule or original BLIP patch in Git. See [ROCm guide](../../docs/ROCM.md).

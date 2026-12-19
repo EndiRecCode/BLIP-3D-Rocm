@@ -1,3 +1,4 @@
+# Modified for the ROCm inference port; see docs/ROCM.md.
 # Copyright (c) 2026, Salesforce, Inc.
 # SPDX-License-Identifier: Apache-2
 #
@@ -41,16 +42,17 @@ def decode(shape_dec, tex_dec, lat: Latents):
     from trellis2.representations import MeshWithVoxel
     res = int(lat.resolution)
     shape_dec.set_resolution(res)
-    meshes, subs = shape_dec(sp.SparseTensor(lat.shape_raw.float(), lat.coords.cuda()), return_subs=True)
+    meshes, subs = shape_dec(sp.SparseTensor(lat.shape_raw.float(), lat.coords.to(lat.shape_raw.device)), return_subs=True)
     mesh = meshes[0]
     try:
-        mesh.fill_holes()
+        if sp.config.CONV != "portable":
+            mesh.fill_holes()
     except Exception as e:                       # v12 swallowed this silently; keep going but say so
         log.warning("fill_holes failed: %s", e)
         lat.info["fill_holes_failed"] = repr(e)
     if tex_dec is None or lat.tex_raw.numel() == 0:
         return mesh
-    vox = tex_dec(sp.SparseTensor(lat.tex_raw.float(), lat.coords.cuda()), guide_subs=subs) * 0.5 + 0.5
+    vox = tex_dec(sp.SparseTensor(lat.tex_raw.float(), lat.coords.to(lat.tex_raw.device)), guide_subs=subs) * 0.5 + 0.5
     return MeshWithVoxel(mesh.vertices, mesh.faces, origin=[-0.5, -0.5, -0.5], voxel_size=1 / res,
                          coords=vox.coords[:, 1:], attrs=vox.feats,
                          voxel_shape=torch.Size([*vox.shape, *vox.spatial_shape]), layout=PBR_LAYOUT)
@@ -174,6 +176,10 @@ def _export_glb_split(mesh, path: str, alpha_thresh: int = 200, min_frac: float 
 
 
 def export_glb(mw, path: str, decimation: int = 200_000, texture: int = 2048) -> str:
+    from trellis2.modules.sparse import config
+    if config.CONV == "portable":
+        from blip3d.rocm.material import export
+        return export(mw, path)
     import o_voxel
     glb = o_voxel.postprocess.to_glb(
         vertices=mw.vertices, faces=mw.faces, attr_volume=mw.attrs, coords=mw.coords, attr_layout=mw.layout,

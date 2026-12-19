@@ -1,4 +1,5 @@
 # Copyright (c) 2026, Salesforce, Inc.
+# Modified in the ROCm inference fork; see docs/ROCM.md.
 # SPDX-License-Identifier: CC-BY-NC-4.0
 #
 # Licensed under the Creative Commons Attribution-NonCommercial 4.0
@@ -124,16 +125,20 @@ class Pipeline:
 
     # ── output ──
     def export(self, lat: Latents, out_dir: str, name: str = "full") -> Dict[str, str]:
-        import trimesh
-        os.makedirs(out_dir, exist_ok=True)
-        mw = decode(self.dec.shape, self.dec.tex if lat.tex_raw.numel() else None, lat)
-        files = {"obj": export_shape_obj(mw, os.path.join(out_dir, "shape.obj"))}
-        if hasattr(mw, "attrs"):
-            files["glb"] = export_glb(mw, os.path.join(out_dir, f"{name}.glb"))
-        v = mw.vertices.detach().cpu().numpy()[:, [0, 2, 1]].copy()   # the suite's shape.glb convention: [x, z, -y]
-        v[:, 2] *= -1
-        trimesh.Trimesh(vertices=v, faces=mw.faces.detach().cpu().numpy(), process=False).export(
-            os.path.join(out_dir, "shape.glb"))
-        files["shape_glb"] = os.path.join(out_dir, "shape.glb")
-        lat.info.update(n_vertices=int(mw.vertices.shape[0]), n_faces=int(mw.faces.shape[0]))
-        return files
+        return export_decoded(self.dec, lat, out_dir, name)
+
+
+def export_decoded(dec, lat: Latents, out_dir: str, name: str = "full") -> Dict[str, str]:
+    import trimesh
+    os.makedirs(out_dir, exist_ok=True)
+    mw = decode(dec.shape, dec.tex if lat.tex_raw.numel() else None, lat)
+    files = {"obj": export_shape_obj(mw, os.path.join(out_dir, "shape.obj"))}
+    if hasattr(mw, "attrs"):
+        files["glb"] = export_glb(mw, os.path.join(out_dir, f"{name}.glb"))
+    v = mw.vertices.detach().cpu().numpy()[:, [0, 2, 1]].copy()   # the suite's shape.glb convention: [x, z, -y]
+    v[:, 2] *= -1
+    trimesh.Trimesh(vertices=v, faces=mw.faces.detach().cpu().numpy(), process=False).export(
+        os.path.join(out_dir, "shape.glb"))
+    files["shape_glb"] = os.path.join(out_dir, "shape.glb")
+    lat.info.update(n_vertices=int(mw.vertices.shape[0]), n_faces=int(mw.faces.shape[0]))
+    return files
