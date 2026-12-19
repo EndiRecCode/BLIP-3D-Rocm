@@ -33,6 +33,7 @@ from blip3d.utils import backend  # noqa: E402
 backend.setup("eval")
 
 from blip3d.infer.pipeline import Pipeline  # noqa: E402
+from blip3d.rocm.observability import report_to, stage  # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser()
@@ -41,6 +42,7 @@ def main():
     src.add_argument("--image", nargs="+")
     ap.add_argument("--out", required=True)
     ap.add_argument("--save-latents", help="atomically save the generated latents before mesh decoding")
+    ap.add_argument("--stage-log", help=argparse.SUPPRESS)
     m = ap.add_mutually_exclusive_group(required=True)
     m.add_argument("--separate", nargs=3, metavar=("SS", "SHAPE", "TEX"))
     m.add_argument("--unified")
@@ -52,22 +54,36 @@ def main():
     ap.add_argument("--mode", choices=["refine", "joint", "interleave"], default="refine")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
+    if a.stage_log:
+        import torch
+        if not (torch.version.hip and torch.cuda.is_available()):
+            ap.error("stage logging requires ROCm PyTorch and a visible GPU")
+        cuda = torch.cuda
+    else:
+        cuda = None
+    with report_to(a.stage_log, cuda):
+        infer(a)
+
+
+def infer(a):
     prep_hr = None
-    if a.cascade_1024:
-        ss, shape, shape_hr, tex_hr = a.cascade_1024
-        pipe = Pipeline.cascade_1024(ss, shape, shape_hr, None if tex_hr.lower() in ("none", "-", "") else tex_hr)
-    elif a.unified:
-        pipe = Pipeline.unified(a.unified, mode=a.mode)
-    else:
-        pipe = Pipeline.separate(*a.separate)
-    if a.text:
-        prep = pipe.prep_text(a.text)
-    elif len(a.image) == 1:
-        prep = pipe.prep_render(a.image[0])
-        if a.cascade_1024 and a.hr_dino_size != 512:
-            prep_hr = pipe.prep_render(a.image[0], dino_size=a.hr_dino_size)
-    else:
-        prep = pipe.prep_renders(a.image)
+    with stage("load_models", "mixed"):
+        if a.cascade_1024:
+            ss, shape, shape_hr, tex_hr = a.cascade_1024
+            pipe = Pipeline.cascade_1024(ss, shape, shape_hr, None if tex_hr.lower() in ("none", "-", "") else tex_hr)
+        elif a.unified:
+            pipe = Pipeline.unified(a.unified, mode=a.mode)
+        else:
+            pipe = Pipeline.separate(*a.separate)
+    with stage("prepare_input", "cpu"):
+        if a.text is not None:
+            prep = pipe.prep_text(a.text)
+        elif len(a.image) == 1:
+            prep = pipe.prep_render(a.image[0])
+            if a.cascade_1024 and a.hr_dino_size != 512:
+                prep_hr = pipe.prep_render(a.image[0], dino_size=a.hr_dino_size)
+        else:
+            prep = pipe.prep_renders(a.image)
     if a.cascade_1024:
         lat = pipe.generate(prep, seed=a.seed, prep_1024=prep_hr, resolution=a.resolution,
                             max_num_tokens=a.max_num_tokens)
@@ -77,8 +93,9 @@ def main():
         raise SystemExit("empty sparse structure (no voxels): try another seed")
     if a.save_latents:
         from blip3d.rocm.recovery import write_latents
-        write_latents(lat, a.save_latents)
-        print(f"Saved sampled latents: {a.save_latents}", flush=True)
+        with stage("write_checkpoint", "host_io"):
+            write_latents(lat, a.save_latents)
+        print(f"Saved sampled latents ({lat.resolution}): {a.save_latents}", flush=True)
     print(pipe.export(lat, a.out))
 
 

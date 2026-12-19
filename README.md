@@ -1,4 +1,59 @@
-**Experimental AMD MI300X / ROCm inference fork:** [setup, 512³ commands, limitations and verification](docs/ROCM.md). The original NVIDIA installation below is unchanged.
+# BLIP-3D ROCm
+
+BLIP-3D turns a text prompt or one to four images into a 3D mesh with materials. This fork
+provides a headless, experimental path for **one AMD Instinct MI300X (gfx942) on Linux**,
+without building CUDA extensions. Start at **512³**: an earlier MI300X run wrote GLBs, but
+that does not establish visual quality. Upstream publishes a **1024³** cascade; a complete
+1024³ run on AMD has not been verified here.
+
+## Your first run
+
+Use an existing ROCm-capable Linux host with **Python 3.12 (including venv)** and Git.
+Get those system tools from your distribution or provider image; the script installs ROCm
+PyTorch wheels into a dedicated environment, not the AMD driver. It also initializes and
+patches the pinned TRELLIS.2 submodule.
+
+Clone the public [`rocm-mi300x`](https://github.com/EndiRecCode/BLIP-3D-Rocm/tree/rocm-mi300x)
+branch, not the upstream `main`. If reviewing unmerged changes, use that existing checkout
+instead of cloning the public branch again.
+
+```bash
+git clone --branch rocm-mi300x https://github.com/EndiRecCode/BLIP-3D-Rocm.git &&
+  cd BLIP-3D-Rocm &&
+  python3.12 -m venv .venv-rocm &&
+  source .venv-rocm/bin/activate &&
+  bash tools/setup_rocm.sh
+```
+
+Choose storage that survives your session. Below, `$HOME/blip3d-work` is suitable only on
+persistent disk; on an hourly instance replace it with a verified mount. Cache the weights
+(~27.7 GB for 512³) ahead of the session if possible.
+
+```bash
+STORE="$HOME/blip3d-work"  # Change this on an ephemeral instance.
+# Add --offline to prepare if the cache is already complete.
+python tools/rocm.py preflight &&
+  python tools/rocm.py prepare --cache "$STORE/models" &&
+  python tools/rocm.py run \
+    --paths "$STORE/models/blip3d-paths.yaml" \
+    --out "$STORE/runs" --text "a red wooden chair"
+```
+
+Preflight finds the AMD device and runs a small calculation on it. It does not load or
+test the BLIP-3D model.
+
+For image input, use `--image object.png` instead of `--text …`; the object needs a transparent
+RGBA background. Open **`shape.glb`** for the shape and **`full.glb`** for the textured asset
+in the printed run directory. If the run fails, check `run.log`. Save `latents.safetensors`
+off the instance as soon as it appears so you can retry export without sampling again.
+
+[ROCm guide: cache, recovery, troubleshooting and verification](docs/ROCM.md)
+· [License](LICENSE.txt) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+---
+
+The demo and benchmarks below are upstream results, not ROCm validation. This fork's
+exports can still be large or show rendering artifacts.
 
 <a href="https://weikaih04.github.io/blip3d/assets/video/blip3d_demo.mp4"><img src="assets/teaser_video.webp" alt="Watch BLIP-3D Demo Video"></a>
 
@@ -186,9 +241,9 @@ Sampler settings are chosen from the input type (`blip3d/infer/presets.py`); eve
 |---|---|---|
 | Sparse structure | 7.5, 0.7, [0.6, 1.0] | 10.0, 0.7, [0.6, 1.0] |
 | Shape | 3.0, 0.7, [0.6, 1.0] | 3.0, 0.7, [0.6, 1.0] |
+| Texture | 2.0, 0.7, [0.9, 1.0] | 3.0, 0.7, [0.9, 1.0] |
 
 In the 1024³ cascade the 512³ shape stage keeps cfg 7.5 / rescale 0.5; the 1024³ shape stage uses the values above.
-| Texture | 2.0, 0.7, [0.9, 1.0] | 3.0, 0.7, [0.9, 1.0] |
 
 The released TRELLIS.2 settings (`RELEASED_SS`, `RELEASED_SHAPE`, `RELEASED_TEX`, 12 steps) stay in the same file for
 reproducing earlier numbers.

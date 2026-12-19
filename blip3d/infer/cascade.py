@@ -24,6 +24,7 @@ from ..cond.assemble import cond_uncond
 from ..models.decoders import Decoders, LatentStats
 from ..models.flows import Tower
 from .export import Latents
+from ..rocm.observability import stage
 from .presets import CASCADE_1024_SHAPE_512, Preset
 from .stages import occ_to_coords, sample_shape, sample_ss_released, sample_tex, upsample_shape_coords
 
@@ -36,15 +37,18 @@ def _cu(tower: Tower, record, preset: Preset):
 def run_cascade(towers: Dict[str, Tower], dec: Decoders, stats: LatentStats, record, preset: Preset,
                 seed: int = 0) -> Latents:
     """All three stages use ``seed`` (v12). Empty structure -> ``info['empty']`` and no slat stages."""
-    c, u = _cu(towers["ss"], record, preset)
-    z = sample_ss_released(towers["ss"].flow, c, u, preset.ss, seed)
-    coords, info = occ_to_coords(dec.ss, z, max_voxels=preset.max_voxels)
+    with stage("sparse_structure"):
+        c, u = _cu(towers["ss"], record, preset)
+        z = sample_ss_released(towers["ss"].flow, c, u, preset.ss, seed)
+        coords, info = occ_to_coords(dec.ss, z, max_voxels=preset.max_voxels)
     info["preset"] = preset.as_dict()
     if info["empty"]:
         return Latents(coords, torch.empty(0, 32), torch.empty(0, 32), info)
-    c, u = _cu(towers["shape"], record, preset)
-    shape_raw = sample_shape(towers["shape"].flow, c, u, coords, preset.shape, seed).feats.float() * stats.shape_std + stats.shape_mean
-    tex_raw = tex_on_shape(towers["tex"], stats, record, preset, coords, shape_raw, seed)
+    with stage("shape_512"):
+        c, u = _cu(towers["shape"], record, preset)
+        shape_raw = sample_shape(towers["shape"].flow, c, u, coords, preset.shape, seed).feats.float() * stats.shape_std + stats.shape_mean
+    with stage("texture_512"):
+        tex_raw = tex_on_shape(towers["tex"], stats, record, preset, coords, shape_raw, seed)
     return Latents(coords, shape_raw, tex_raw, info)
 
 
@@ -53,23 +57,28 @@ def run_cascade_1024(towers: Dict[str, Tower], dec: Decoders, stats: LatentStats
                      preset: Preset, seed: int = 0, *, resolution: int = 1024,
                      max_num_tokens: int = 49152) -> Latents:
     """Cascaded 1024³ path: SS -> 32³ shape_512 -> shape_dec.upsample(4) -> 64³ shape_1024 -> optional tex_1024."""
-    c, u = _cu(towers["ss"], record_512, preset)
-    z = sample_ss_released(towers["ss"].flow, c, u, preset.ss, seed)
-    coords_lr, info = occ_to_coords(dec.ss, z, max_voxels=preset.max_voxels)
+    with stage("sparse_structure"):
+        c, u = _cu(towers["ss"], record_512, preset)
+        z = sample_ss_released(towers["ss"].flow, c, u, preset.ss, seed)
+        coords_lr, info = occ_to_coords(dec.ss, z, max_voxels=preset.max_voxels)
     info["preset"] = preset.as_dict()
     if info["empty"]:
         return Latents(coords_lr, torch.empty(0, 32), torch.empty(0, 32), info, resolution=resolution)
-    c, u = _cu(towers["shape"], record_512, preset)
-    shape_lr = sample_shape(towers["shape"].flow, c, u, coords_lr, CASCADE_1024_SHAPE_512, seed).feats.float() * stats.shape_std + stats.shape_mean
-    coords_hr, hr_res = upsample_shape_coords(dec.shape, coords_lr, shape_lr, lr_resolution=512,
-                                              resolution=resolution, max_num_tokens=max_num_tokens)
+    with stage("shape_512"):
+        c, u = _cu(towers["shape"], record_512, preset)
+        shape_lr = sample_shape(towers["shape"].flow, c, u, coords_lr, CASCADE_1024_SHAPE_512, seed).feats.float() * stats.shape_std + stats.shape_mean
+    with stage("upsample_structure"):
+        coords_hr, hr_res = upsample_shape_coords(dec.shape, coords_lr, shape_lr, lr_resolution=512,
+                                                  resolution=resolution, max_num_tokens=max_num_tokens)
     info["voxels_lr"] = int(coords_lr.shape[0])
     info["voxels_hr"] = int(coords_hr.shape[0])
     info["resolution"] = hr_res
-    c_hr, u_hr = _cu(towers["shape_1024"], record_1024, preset)
-    shape_hr = sample_shape(towers["shape_1024"].flow, c_hr, u_hr, coords_hr, preset.shape, seed).feats.float() * stats.shape_std + stats.shape_mean
+    with stage("shape_1024"):
+        c_hr, u_hr = _cu(towers["shape_1024"], record_1024, preset)
+        shape_hr = sample_shape(towers["shape_1024"].flow, c_hr, u_hr, coords_hr, preset.shape, seed).feats.float() * stats.shape_std + stats.shape_mean
     if "tex_1024" in towers and towers["tex_1024"] is not None:
-        tex_hr = tex_on_shape(towers["tex_1024"], stats, record_1024, preset, coords_hr, shape_hr, seed)
+        with stage("texture_1024"):
+            tex_hr = tex_on_shape(towers["tex_1024"], stats, record_1024, preset, coords_hr, shape_hr, seed)
     else:
         tex_hr = torch.empty(0, 32, device=shape_hr.device)
     return Latents(coords_hr, shape_hr, tex_hr, info, resolution=hr_res)

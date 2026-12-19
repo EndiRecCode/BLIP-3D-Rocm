@@ -1,43 +1,181 @@
-# BLIP-3D on Linux ROCm (experimental inference fork)
+# BLIP-3D on ROCm
 
-The target is **one AMD Instinct MI300X (gfx942)**. The headless CLI uses ROCm PyTorch for model inference; material assembly and glTF serialization finish on CPU. There are no CUDA extension builds, no fake GPU architecture override, and no changes to your driver. The reference implementation prioritizes portability over performance. **No full-checkpoint generation or timing on MI300X is claimed.**
+This is an experimental inference path for **one AMD Instinct MI300X (gfx942)** on Linux.
+It uses ROCm PyTorch for inference and mesh decoding. Material export includes GPU sampling
+and CPU work for the atlases and GLB serialization. It does not install a driver or build the
+upstream NVIDIA extensions. Training, the Gradio app, unified inference, and other GPUs
+are outside this guide.
 
-## What to prepare before a one-hour session
+## Models and evidence
 
-Use an existing HIP-capable host/container with Linux, Python 3.12, git, and ROCm-compatible kernel driver/device access. For a container the operator must expose `/dev/kfd` and `/dev/dri`; installing a wheel does not give access to a GPU. Build the environment **before** spending session time (for example in a reusable image). PyTorch's [official 2.6.0 wheel matrix](https://docs.pytorch.org/get-started/previous-versions/) includes our pinned ROCm 6.2.4 build; compatibility of the provider's image/driver is not yet known. Do not install this venv into an existing production environment.
+[Salesforce's upstream repository](https://github.com/SalesforceAIResearch/BLIP-3D) and its
+[model card](https://huggingface.co/weikaih/BLIP-3D#checkpoints) publish both model profiles:
 
-```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-bash tools/setup_rocm.sh
-# On a machine with network and persistent disk; HF access must be available/licensed:
-python tools/rocm.py prepare --cache /mnt/persistent/blip3d-models
+| Model | Checkpoints | Evidence on this fork |
+| --- | --- | --- |
+| 512³ | `ss_ema`, `shape_ema`, `tex_ema` | An earlier MI300X VF run on `d4562a4` reached exit code 0 and wrote latents and non-empty GLBs. That establishes file production on that run, not acceptable visual quality or verification of this revision. Real meshes can be large and show geometry or material artifacts. |
+| 1024³ cascade | `ss_ema`, `shape_ema`, `shape_1024_ema`, `tex_1024_ema` | The experimental ROCm command selects the official cascade. Argument/cache-selection tests are not full inference: a checkpoint-backed 1024³ run on AMD remains unverified. |
+
+512³ and 1024³ refer to the model's 3D resolution, **not** to the GLB texture atlas.
+Preflight executes a small matrix multiply on the GPU; it does not generate an asset.
+A spot VRAM reading before or after a job is neither peak memory nor a utilization trace.
+
+## 1. Prepare outside the session
+
+Use a compatible Linux x86-64 host or provider image with Python 3.12 and Git.
+The AMD driver and access to `/dev/kfd` and `/dev/dri` must already be available; check
+[AMD's ROCm 6.2.4 matrix](https://rocm.docs.amd.com/en/docs-6.2.4/compatibility/compatibility-matrix.html).
+The isolated environment uses the ROCm 6.2.4 builds of
+[PyTorch 2.6.0](https://download.pytorch.org/whl/rocm6.2.4/torch/) and
+[torchvision 0.21.0](https://download.pytorch.org/whl/rocm6.2.4/torchvision/).
+Other direct dependencies are in [`requirements-rocm-infer.txt`](../requirements-rocm-infer.txt).
+
+From a checkout containing this guide, prepare an environment and fill a cache on
+storage you can access from the next instance:
+
+```bash
+STORE=/mnt/persistent/blip3d  # Replace with your verified mount.
+python3.12 -m venv .venv-rocm &&
+  source .venv-rocm/bin/activate &&
+  bash tools/setup_rocm.sh &&
+  python tools/rocm.py prepare --cache "$STORE/models"
 ```
 
-The preparer downloads only the **512** SS/shape/texture towers, both TRELLIS.2 VAE decoders, v1 sparse structure decoder and the paired Qwen/DINO encoders. Their eight pinned safetensors total **27,692,665,330 bytes** (27.69 GB / 25.79 GiB); add headroom for metadata, Python, cache transfers, output and staging. At 100 Mb/s even the ideal weights-only transfer takes ~37 minutes. Preparing the cache and the environment offline is often the difference between getting a result and losing the hour. Repo revisions are embedded in `tools/rocm.py`; no mutable model branch is used. No weights come with this fork. If copying the HF directory, preserve symlinks **and** its blobs. After mounting it on the session machine, run `prepare --offline` to validate the files/processor and regenerate the YAML with current absolute paths. For a preassembled wheelhouse pass `BLIP3D_WHEELHOUSE=/path/to/wheels` to setup; the pinned TRELLIS gitlink/submodule still has to be present locally or fetched. Package pins are at the direct dependency level, not a fully hashed transitive lock.
+- If `venv` fails with missing `ensurepip`, get venv support for Python 3.12 through your
+  distribution or use a prepared image. A half-created environment without `pip` cannot be reused.
+- An optional `BLIP3D_WHEELHOUSE=/path/to/wheels` uses compatible local wheels. You still
+  need the pinned TRELLIS.2 checkout; the portable setup initializes it without the nested
+  NVIDIA build dependencies.
+- The pinned 512³ weights alone require about 27.7 GB (25.8 GiB). Allow extra disk for the
+  environment, cache staging, temporary files, and outputs. No weights are committed. If
+  copying a Hugging Face cache, preserve both its snapshot links and the blobs they point to.
 
-## On the session machine
+## 2. Check the GPU, then generate one asset
 
-```sh
-source .venv/bin/activate
-python tools/rocm.py prepare --offline --cache /mnt/persistent/blip3d-models
-python tools/rocm.py preflight
-python tools/rocm.py smoke --out /mnt/persistent/blip3d-smoke-01
-python tools/rocm.py run --minutes 40 \
-  --paths /mnt/persistent/blip3d-models/blip3d-paths.yaml \
-  --out /mnt/persistent/blip3d-outputs --text "a red wooden chair"
-# or substitute: --image transparent-rgba.png
+On a fresh instance, use your prepared image or recreate the environment from the same
+checkout. Copy the model cache, not a venv from a different path. The offline prepare
+call checks that cache and rewrites the manifest for the current paths.
+
+```bash
+# From the repository directory, after mounting the cache and output storage.
+STORE=/mnt/persistent/blip3d  # Replace with your verified mount.
+source .venv-rocm/bin/activate &&
+  python tools/rocm.py preflight &&
+  python tools/rocm.py prepare --offline --cache "$STORE/models" &&
+  python tools/rocm.py run --seed 0 \
+    --paths "$STORE/models/blip3d-paths.yaml" \
+    --out "$STORE/runs" --text "a red wooden chair"
 ```
 
-Choose **your own mounted persistent output directory**. A directory named persistent is not necessarily backed by storage! Check recovery off the instance **before** a real run. No automatic third-party upload or provision of a machine is performed. Use a fresh directory for each smoke. For a real run, a unique subdirectory is made, `run.log` is written there continuously, and `shape.obj`, `full.glb`, and `shape.glb` go straight there as generated. A hard termination mid-write can leave partial files; an `ok` status is written only after both GLBs pass structure checks. Hard provider shutdown may prevent any final status. Once sampling finishes, the full run also saves `latents.safetensors` atomically **before decoding**. If the session ends during GLB baking, on the next machine reuse `run --resume-latents /mnt/persistent/previous-run/latents.safetensors` in place of `--text ...`; the new run needs only the decoders and does not repeat sampling. There is no checkpoint between denoising steps and no guarantee that an asset finishes within an hour. Set `--minutes` from remaining wall time, leave a buffer, and inspect `run.log` if a child times out. The timer starts at invoking `run`, includes the preflight, and terminates the process group on expiry; it does **not** know the provider's timer. Never count a smoke fixture as model output.
+For an image run, replace the text flag with `--image /path/to/your/object.png`. Use one to
+four RGBA views with a transparent background; all views must show the same object. There is
+no automatic background removal. Keep the input and seed for comparisons.
 
-## What changed and what differs
+The offline launcher prints `Run directory:` before generation. In that directory:
 
-- For HIP the eval entry point automatically selects PyTorch SDPA and a separate sparse attention backend. Packed samples/windows are isolated, and the math fallback chunks queries instead of allocating one full quadratic score matrix. Torch uses the `cuda` device API on ROCm; blanket replacement with a `hip` device is incorrect.
-- The portable submanifold convolution loads the original `[out, kx, ky, kz, in]` checkpoint layout and uses integer coordinate lookup plus PyTorch GEMM; no spconv, FlexGEMM, custom Triton, xformers, FlashAttention package, CuMesh, O-Voxel extension, or nvdiffrast is needed by the 512 CLI path. FDG meshing respects predicted edge flags and diagonal weights.
-- The portable exporter uses the original decoded faces (no CuMesh hole fill, decimation or remeshing) and samples voxel materials at their vertices. A per-face tile atlas carries base color, alpha, roughness and metallic as embedded PNGs in a GLB. **Not the original 2048² UV bake.** Very large meshes can yield larger files; sharp fine textures, smooth shading, sparse-boundary material values, and transparency ordering can differ from the NVIDIA renderer. The geometry-only OBJ and GLB remain separate.
-- Keep the standard NVIDIA instructions and kernels for CUDA. This port targets the released **512 separate-tower CLI**; the training pipeline, UI, multi-GPU, 1024 cascade and unified mode have not been validated. Upstream and all model/dependency licenses still apply. Salesforce's license is not a blanket commercial-use grant. No donor HIP source, donor binaries, model weights or credentials are redistributed.
+- **`run.log`** contains progress and errors. An `[alive]` line means the child process did
+  not exit; it is not GPU utilization.
+- **`stages.jsonl`** records stage wall time and process-local PyTorch allocator readings for
+  GPU and mixed stages. Allocated and reserved peaks are not total VRAM use or utilization;
+  see [PyTorch's HIP notes](https://docs.pytorch.org/docs/2.6/notes/hip.html#memory-management).
+- **`status.json`** tracks the phase. Exit 0 and `status: "ok"` with `phase: "complete"` mean both
+  GLBs passed the launcher's structural checks. The `full_glb` summary records size, triangles,
+  texture/mesh counts, normals and alpha modes. Its position record count is not a count of
+  distinct geometric vertices. This is not a visual check. Hard shutdown may leave no final status.
 
-## Verification, without overstating it
+The process budget does not know the provider's clock. The optional `--minutes` is an
+advanced cap for leaving time to copy files out, not a required input.
 
-`python tools/rocm.py smoke --cpu --out /tmp/blip-fixture-01` is an explicit **CPU** test of the portable kernels. It compares sparse convolution against dense PyTorch on asymmetric coordinates with two batches; checks packed SDPA against independent inputs; tests exact quad/diagonal lookup at boundaries; executes tiny real dense and sparse transformer blocks, shape and texture decoders with test weights, and writes and parses actual textured GLBs via `Pipeline.export`. The smoke fixtures are small quads, not evidence of full-model generation or AMD driver performance. Run the same command **without** `--cpu` on MI300X, then run a real input and verify the saved `full.glb` in a viewer. Only that last test validates a checkpoint-backed asset on the target.
+### Experimental 1024³ cascade
+
+Choose the same profile when preparing and generating. If the cache is complete,
+add `--offline` to the preparation command.
+
+```bash
+python tools/rocm.py prepare --cache "$STORE/models" --resolution 1024 &&
+  python tools/rocm.py run --resolution 1024 \
+    --paths "$STORE/models/blip3d-paths.yaml" \
+    --out "$STORE/runs" --text "a red wooden chair"
+```
+
+The cache can hold both profiles. Preparing one profile does not validate the other's weights.
+Get the 512³ workflow working before attempting 1024³.
+
+## 3. Preserve results before the session ends
+
+Write directly to persistent storage if available, and verify that another session can read
+the path. If disk is session-local, copy finished files out as they appear, starting with
+**`latents.safetensors`**. Do not rely on a download or archive finishing after the timer.
+The launcher does not upload anything for you.
+
+The atomic latent file is written **after sampling, before decoding**. Save it before the
+session ends; without it, you cannot resume interrupted sampling. With the ROCm environment
+active, valid decoder weights, and `STORE` set as above:
+
+```bash
+# Use the actual file saved from the earlier Run directory.
+CHECKPOINT=/path/to/saved/latents.safetensors
+python tools/rocm.py prepare --cache "$STORE/models" --decoders-only --offline &&
+  python tools/rocm.py run \
+    --paths "$STORE/models/blip3d-decoder-paths.yaml" \
+    --out "$STORE/runs" --resume-latents "$CHECKPOINT"
+```
+
+Resume needs only decoder weights and does not repeat sampling. Remove `--offline` from
+`prepare` only if you intend to acquire missing decoder weights. Omit `--resolution`:
+resume reads it from the saved checkpoint. Keep any available `shape.glb`, `shape.obj`,
+`full.glb` and logs. A file caught mid-write may be incomplete.
+
+## 4. Check shape and material separately
+
+1. Open a copy of **`shape.glb`** or **`shape.obj`** with a neutral opaque material. Orbit
+   the mesh and look for missing parts, holes, sheets, or isolated islands. A defect here
+   is in the geometry; changing transparency alone won't fix it.
+2. Open **`full.glb`** in the same viewer. If only it looks broken, compare a copy with
+   alpha ignored (glTF `alphaMode=OPAQUE`). If gaps disappear, texture alpha or transparency
+   sorting may be involved. This diagnosis does not make forcing opacity appropriate for
+   translucent materials.
+3. For an asset that won't open, try the local
+   [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator#command-line-tool-usage).
+   Compare triangle counts and texture sizes before loading a large GLB on a low-memory device.
+   A structurally valid GLB can still look wrong.
+
+The portable exporter does not use the NVIDIA CuMesh/O-Voxel remesh and UV bake.
+Do not assume the same topology, shading, file size, or speed as the upstream NVIDIA path.
+For a repro, give the commit, model profile, seed, device/HIP/PyTorch versions, and whether the
+issue appears in `shape.glb`, `full.glb`, or both. Remove private paths and credentials from logs.
+
+## CPU and GPU smoke checks
+
+For a HIP smoke on the target machine, use a fresh output directory:
+
+```bash
+SMOKE_ROOT=$(mktemp -d)
+python tools/rocm.py preflight &&
+  python tools/rocm.py smoke --out "$SMOKE_ROOT/hip"
+```
+
+Without a GPU, run the CPU smoke in an isolated Python 3.12 environment:
+
+```bash
+SMOKE_ROOT=$(mktemp -d)
+python3.12 -m venv .venv-cpu &&
+  source .venv-cpu/bin/activate &&
+  bash tools/setup_third_party.sh --portable &&
+  python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0' 'torchvision==0.21.0' &&
+  python -m pip install -r requirements-rocm-infer.txt &&
+  python tools/rocm.py smoke --cpu --out "$SMOKE_ROOT/cpu" &&
+  python -m unittest discover -s tests
+```
+
+These fixtures exercise portable kernels and small GLBs with synthetic inputs and tiny test
+weights. They are not checkpoint-backed asset generation, an AMD benchmark, or quality proof.
+There is no automatic CPU fallback for full-model `run`.
+
+## Credits and terms
+
+BLIP-3D is by Weikai Huang and the [upstream authors](../README.md#-citation). The
+[code license](../LICENSE.txt) and [released BLIP-3D weights](https://huggingface.co/weikaih/BLIP-3D#license)
+are CC BY-NC 4.0. TRELLIS.2 and other code retain their own licenses; see
+[Third-Party Notices](../THIRD_PARTY_NOTICES.md). Obtain external encoders, decoders, and other
+weights from their providers and follow their terms.

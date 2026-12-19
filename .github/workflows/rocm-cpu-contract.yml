@@ -1,0 +1,23 @@
+name: ROCm command-line checks (CPU)
+on:
+  pull_request:
+    paths:
+      - 'tools/rocm.py'
+      - 'tools/setup_rocm.sh'
+      - 'tools/setup_third_party.sh'
+      - 'blip3d/rocm/observability.py'
+      - 'tests/test_rocm_runtime.py'
+      - '.github/workflows/rocm-cpu-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_rocm_runtime.py -v
+      - run: bash -n tools/setup_rocm.sh tools/setup_third_party.sh

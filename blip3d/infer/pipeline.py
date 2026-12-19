@@ -25,9 +25,12 @@ interleave). Inputs: renders / images / text -> prep -> encoder record -> latent
 from __future__ import annotations
 
 import os
+import tempfile
+from pathlib import Path
 from typing import Dict, Optional, Sequence
 
 import torch
+from contextlib import nullcontext
 from PIL import Image
 
 from ..cond import prep as P
@@ -39,6 +42,7 @@ from ..utils.paths import REPO_ROOT, get_paths, resolve_hf_snapshot
 from .cascade import run_cascade, run_cascade_1024, tex_on_shape
 from .export import Latents, decode, export_glb, export_shape_obj
 from .presets import preset_for
+from ..rocm.observability import stage
 
 
 def _abs(p: str) -> str:
@@ -97,12 +101,14 @@ class Pipeline:
     @torch.no_grad()
     def generate(self, prep: Dict, seed: int = 0, k0: int = 7, *, prep_1024: Optional[Dict] = None,
                  resolution: int = 1024, max_num_tokens: int = 49152) -> Latents:
-        record = self.encoder.encode([prep])[0]
+        with stage("encode_inputs"):
+            record = self.encoder.encode([prep])[0]
         mod = prep["modality"]
         if self.kind == "separate":
             return run_cascade(self.towers, self.dec, self.stats, record, preset_for(mod), seed=seed)
         if self.kind == "cascade_1024":
-            rec_hr = self.encoder.encode([prep_1024])[0] if prep_1024 is not None else record
+            with stage("encode_input_1024") if prep_1024 is not None else nullcontext():
+                rec_hr = self.encoder.encode([prep_1024])[0] if prep_1024 is not None else record
             return run_cascade_1024(self.towers, self.dec, self.stats, record, rec_hr, preset_for(mod),
                                     seed=seed, resolution=resolution, max_num_tokens=max_num_tokens)
         from .unified import UnifiedSampler
@@ -128,17 +134,39 @@ class Pipeline:
         return export_decoded(self.dec, lat, out_dir, name)
 
 
+def _publish_shape(path, write):
+    """The shape is discoverable in a live run directory only after a complete export."""
+    target = Path(path)
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".blip-shape-",
+                                     suffix=target.suffix, delete=False) as handle:
+        temp = handle.name
+    try:
+        write(temp)
+        with open(temp, "rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(temp, target)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+    return path
+
+
 def export_decoded(dec, lat: Latents, out_dir: str, name: str = "full") -> Dict[str, str]:
     import trimesh
     os.makedirs(out_dir, exist_ok=True)
-    mw = decode(dec.shape, dec.tex if lat.tex_raw.numel() else None, lat)
-    files = {"obj": export_shape_obj(mw, os.path.join(out_dir, "shape.obj"))}
-    if hasattr(mw, "attrs"):
-        files["glb"] = export_glb(mw, os.path.join(out_dir, f"{name}.glb"))
-    v = mw.vertices.detach().cpu().numpy()[:, [0, 2, 1]].copy()   # the suite's shape.glb convention: [x, z, -y]
-    v[:, 2] *= -1
-    trimesh.Trimesh(vertices=v, faces=mw.faces.detach().cpu().numpy(), process=False).export(
-        os.path.join(out_dir, "shape.glb"))
-    files["shape_glb"] = os.path.join(out_dir, "shape.glb")
+    with stage("decode_mesh"):
+        mw = decode(dec.shape, dec.tex if lat.tex_raw.numel() else None, lat)
     lat.info.update(n_vertices=int(mw.vertices.shape[0]), n_faces=int(mw.faces.shape[0]))
+    with stage("serialize_shape", "mixed"):
+        v = mw.vertices.detach().cpu().numpy()[:, [0, 2, 1]].copy()  # [x, z, -y]
+        v[:, 2] *= -1
+        shape = trimesh.Trimesh(vertices=v, faces=mw.faces.detach().cpu().numpy(), process=False)
+        files = {
+            "shape_glb": _publish_shape(os.path.join(out_dir, "shape.glb"), shape.export),
+            "obj": _publish_shape(os.path.join(out_dir, "shape.obj"), lambda p: export_shape_obj(mw, p)),
+        }
+        del shape, v
+    # Material sampling can stay on HIP; atlas preparation and GLB serialization use CPU.
+    if hasattr(mw, "attrs"):
+        with stage("bake_and_serialize", "mixed"):
+            files["glb"] = export_glb(mw, os.path.join(out_dir, f"{name}.glb"))
     return files
