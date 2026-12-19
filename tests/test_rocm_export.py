@@ -23,9 +23,12 @@ class PortableExport(unittest.TestCase):
             data=(out/"full.glb").read_bytes()
             n=struct.unpack_from("<I",data,12)[0]
             doc=json.loads(data[20:20+n]); binary=data[28+n:]
-            prim=doc["meshes"][0]["primitives"][0]
-            material=doc["materials"][prim["material"]]
-            self.assertEqual(material["alphaMode"],"BLEND")
+            primitives=[prim for mesh in doc["meshes"] for prim in mesh["primitives"]]
+            materials=[doc["materials"][prim["material"]] for prim in primitives]
+            self.assertEqual({m["alphaMode"] for m in materials},{"OPAQUE","BLEND"})
+            self.assertTrue(all("NORMAL" in prim["attributes"] for prim in primitives))
+            self.assertEqual(len(doc["images"]),2)
+            material=next(m for m in materials if m["alphaMode"]=="BLEND")
             def pixels(field):
                 tid=material["pbrMetallicRoughness"][field]["index"]
                 im=doc["images"][doc["textures"][tid]["source"]]
@@ -42,10 +45,13 @@ class PortableExport(unittest.TestCase):
         import torch
         if torch.cuda.is_available() and torch.version.hip: self.skipTest("needs a no-HIP host")
         with tempfile.TemporaryDirectory() as tmp:
-            p=subprocess.run([sys.executable,"tools/rocm.py","run","--out",tmp,"--paths","missing.yaml",
+            paths=Path(tmp)/"paths.yaml"
+            paths.write_text("{}\n")
+            runs=Path(tmp)/"runs"
+            p=subprocess.run([sys.executable,"tools/rocm.py","run","--out",str(runs),"--paths",str(paths),
                               "--text","test","--minutes","1"],cwd=ROOT,capture_output=True)
             self.assertNotEqual(p.returncode,0)
-            out,=Path(tmp).iterdir()
+            out,=runs.iterdir()
             self.assertEqual(json.loads((out/"status.json").read_bytes())["status"],"failed")
             self.assertIn("visible GPU",(out/"run.log").read_text())
             self.assertFalse((out/"full.glb").exists())
