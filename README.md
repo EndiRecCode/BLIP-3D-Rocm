@@ -298,12 +298,12 @@ Image-to-3D on blip3d-test200 (200 held-out assets, scored against the reference
 
 | Method | CD ↓ | F@0.01 ↑ | F@0.05 ↑ | LPIPS ↓ | PSNR ↑ |
 |---|---|---|---|---|---|
-| **BLIP-3D (1024³)** | **.0248** | **.656** | **.961** | **.160** | 15.93 |
-| **BLIP-3D (512³)** | **.0248** | .654 | .960 | .165 | **16.04** |
+| **BLIP-3D (1024³, v1.1)** | .0251 | **.654** | **.960** | **.155** | **16.14** |
+| **BLIP-3D (512³)** | **.0248** | **.654** | **.960** | .165 | 16.04 |
 | TRELLIS.2 | .0284 | .624 | .948 | .191 | 15.18 |
 | Hunyuan3D 2.1 | .0328 | .584 | .931 | .212 | 13.88 |
 
-The full tables, the text-to-3D and multi-view comparisons and the analysis are in the [paper](https://arxiv.org/abs/2612.04855).
+The 1024³ row uses the v1.1 weights (Dec 20, 2026; shape 60k / material 58k steps) with the default presets; the Release v1 weights are at revision [`v1.0-1024`](https://huggingface.co/weikaih/BLIP-3D/tree/v1.0-1024). The full tables, the text-to-3D and multi-view comparisons and the analysis are in the [paper](https://arxiv.org/abs/2612.04855).
 
 ## 📚 Data
 
