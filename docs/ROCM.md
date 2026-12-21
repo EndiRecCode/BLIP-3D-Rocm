@@ -201,11 +201,18 @@ and the desired switches. Preflight checks VCS installation metadata and runs
 a no-weight GPU fixture per selected option. Native failures do not fall back
 silently.
 
-For a matched A/B export, keep the same latents, config and weights:
+For a matched A/B export, keep the same latents, config and weights. Change
+one backend per run so you can identify its effect:
 
     python tools/rocm.py run --paths /path/to/decoder-paths.yaml \
-      --resume-latents /path/to/latents.safetensors --out ./native-runs \
-      --sparse-conv flex_gemm --mesh-postprocess cumesh
+      --resume-latents /path/to/latents.safetensors --out ./portable-runs
+    python tools/rocm.py run --paths /path/to/decoder-paths.yaml \
+      --resume-latents /path/to/latents.safetensors --out ./flexgemm-runs --sparse-conv flex_gemm
+    python tools/rocm.py run --paths /path/to/decoder-paths.yaml \
+      --resume-latents /path/to/latents.safetensors --out ./cumesh-runs --mesh-postprocess cumesh
+
+A replay tests FlexGEMM in the decoder. Check its effect on generation in a
+separate matched full run; a replay does not execute the denoiser.
 
 FlexGEMM replaces sparse convolution only. SDPA, dual-grid extraction and
 PBR sampling/export remain portable. CuMesh only attempts to fill small loops
