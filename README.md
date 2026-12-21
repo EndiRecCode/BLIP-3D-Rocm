@@ -50,6 +50,7 @@ off the instance as soon as it appears so you can retry export without sampling 
 [ROCm guide: cache, recovery, troubleshooting and verification](docs/ROCM.md)
 · [Compare ROCm exports](docs/ROCM-VALIDATION.md)
 · [Inspect mesh boundaries](docs/ROCM-SHAPE-QA.md)
+· [Group raw GLB objects](docs/ROCM-RAW-GROUPING.md)
 · [License](LICENSE.txt) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ---

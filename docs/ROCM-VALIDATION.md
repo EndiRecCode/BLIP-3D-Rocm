@@ -32,6 +32,11 @@ Compare a fixed set of opaque silhouette views. Then compare material channels
 at the same positions and UV/bake settings. Do not infer closed geometry from
 the textured view, or diagnose a material change as a geometry repair.
 
+The pinned O-Voxel CPU control can be run after `tools/setup_third_party.sh --portable` with
+`python -m unittest discover -s tests -p test_rocm_ovoxel_parity.py`. It compares
+exact vertices and oriented face rows on synthetic grids, substituting a CPU
+dictionary for native hash operations. It does not validate the GPU decoder.
+
 ## Candidate native dependencies (not enabled by this guide)
 
 - **[FlexGEMM #18](https://github.com/JeffreyXiang/FlexGEMM/pull/18):** merged ROCm
