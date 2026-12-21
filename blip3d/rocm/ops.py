@@ -125,8 +125,9 @@ def dual_mesh(coords, dual_vertices, intersected_flag, split_weight, aabb, voxel
 
 
 def sample_material(mw, points, index):
-    """Sparse trilinear samples for surface points; renormalize missing neighbours."""
-    g = (points - mw.origin) / mw.voxel_size
+    """Sample sparse PBR values at voxel centres, skipping missing neighbours."""
+    # The upstream FlexGEMM trilinear grid uses centres at i + 0.5.
+    g = (points - mw.origin) / mw.voxel_size - 0.5
     lo = g.floor().int()
     frac = g - lo
     attrs = torch.zeros((len(points), mw.attrs.shape[-1]), device=points.device, dtype=torch.float32)
@@ -137,4 +138,4 @@ def sample_material(mw, points, index):
         weights = torch.where(delta.bool(), frac, 1-frac).prod(-1, keepdim=True) * ok[:,None]
         attrs += weights * mw.attrs[ids].float()
         den += weights
-    return attrs / den.clamp_min(1e-8)
+    return attrs / den.clamp_min(1e-12)

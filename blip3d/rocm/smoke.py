@@ -37,7 +37,8 @@ def smoke(dev, out):
     torch.testing.assert_close(y,ref,rtol=1e-4,atol=1e-5)
     # Release loader substitute only at the decoder weights boundary, never for GLB IO.
     c=coords[:4]
-    shape=torch.zeros(4,3,device=dev)
+    # Test the original texels at the exact centres of their material voxels.
+    shape=torch.full((4,3),0.5,device=dev)
     flags=torch.zeros(4,3,device=dev,dtype=torch.bool); flags[0,0]=True;flags[-1,1]=True
     weights=torch.tensor([[2],[1],[2],[1]],device=dev)
     class Shape:
