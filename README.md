@@ -48,6 +48,8 @@ in the printed run directory. If the run fails, check `run.log`. Save `latents.s
 off the instance as soon as it appears so you can retry export without sampling again.
 
 [ROCm guide: cache, recovery, troubleshooting and verification](docs/ROCM.md)
+· [Compare ROCm exports](docs/ROCM-VALIDATION.md)
+· [Inspect mesh boundaries](docs/ROCM-SHAPE-QA.md)
 · [License](LICENSE.txt) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ---
