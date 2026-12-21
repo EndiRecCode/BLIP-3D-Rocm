@@ -53,7 +53,8 @@ class PortableExport(unittest.TestCase):
             self.assertNotEqual(p.returncode,0)
             out,=runs.iterdir()
             self.assertEqual(json.loads((out/"status.json").read_bytes())["status"],"failed")
-            self.assertIn("visible GPU",(out/"run.log").read_text())
+            expected = "No visible ROCm GPU" if torch.version.hip else "installed build has no HIP runtime"
+            self.assertIn(expected,(out/"run.log").read_text())
             self.assertFalse((out/"full.glb").exists())
 
     def test_cuda_defaults_unchanged(self):
