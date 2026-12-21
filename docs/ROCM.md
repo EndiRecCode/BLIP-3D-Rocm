@@ -179,3 +179,41 @@ BLIP-3D is by Weikai Huang and the [upstream authors](../README.md#-citation). T
 are CC BY-NC 4.0. TRELLIS.2 and other code retain their own licenses; see
 [Third-Party Notices](../THIRD_PARTY_NOTICES.md). Obtain external encoders, decoders, and other
 weights from their providers and follow their terms.
+
+## Optional: native HIP FlexGEMM and CuMesh (experimental)
+
+The portable path remains the default. The options are independent and apply
+only to the ROCm launcher; the NVIDIA path is unchanged. Before a timed run,
+use its ROCm PyTorch venv, a ROCm SDK (hipcc), Git, a C++ toolchain, and the
+Python build dependencies (setuptools, wheel, ninja). The build targets
+MI300X/gfx942 and downloads pinned sources, not weights:
+
+    bash tools/setup_third_party.sh --portable
+    python tools/rocm.py native-setup --flexgemm --cumesh
+    python tools/rocm.py preflight --sparse-conv flex_gemm --mesh-postprocess cumesh
+
+Omit the other switch to install or enable either extension alone. The pins are
+[FlexGEMM 92ea437](https://github.com/JeffreyXiang/FlexGEMM/commit/92ea43725d9b6acca1be156b3196c82d272842df)
+and [AMD-Ecosystem CuMesh 1153341](https://github.com/AMD-Ecosystem/CuMesh/commit/11533412aaaa8f21f26d7e46d8a468562c41ff96).
+Preflight checks VCS installation metadata and runs a no-weight GPU fixture
+per selected option. Native failures do not fall back silently.
+
+For a matched A/B export, keep the same latents, config and weights:
+
+    python tools/rocm.py run --paths /path/to/decoder-paths.yaml \
+      --resume-latents /path/to/latents.safetensors --out ./native-runs \
+      --sparse-conv flex_gemm --mesh-postprocess cumesh
+
+FlexGEMM replaces sparse convolution only. SDPA, dual-grid extraction and
+PBR sampling/export remain portable. CuMesh only attempts to fill small loops
+(perimeter at most 0.03) on the copy used by full.glb. The shape.glb and
+shape.obj remain raw controls. There is no native O-Voxel remesh, UV or PBR
+baking. CuMesh init/read must preserve vertices, face order and winding
+exactly before repair, and repaired arrays must pass finite-value and index
+checks. Large meshes the pin cannot initialize fail rather than falling back.
+This does not guarantee watertightness or support for the million-face chair.
+
+On completion, status.json reports native_executed and native-backends.json
+contains evidence from the actual inference/export worker, not preflight.
+Pinned dependencies and CPU routing tests do not establish an MI300X build,
+chair pass, or numerical CUDA parity.

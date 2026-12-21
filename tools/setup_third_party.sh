@@ -20,6 +20,12 @@ fi
 
 if [[ "${1:-}" == --portable ]]; then
   EXTRA="${ROOT}/third_party/patches/trellis2-rocm.patch"
-  if ! git apply --reverse --check "${EXTRA}" 2>/dev/null; then git apply "${EXTRA}"; fi
-  echo "TRELLIS.2: portable inference adapters applied"
+  NATIVE="${ROOT}/third_party/patches/trellis2-native-rocm.patch"
+  # The native patch changes two lines introduced by EXTRA. If the native
+  # patch is already active, reversing EXTRA alone is not expected to match.
+  if ! git apply --reverse --check "${NATIVE}" 2>/dev/null; then
+    if ! git apply --reverse --check "${EXTRA}" 2>/dev/null; then git apply "${EXTRA}"; fi
+    git apply "${NATIVE}"
+  fi
+  echo "TRELLIS.2: portable and opt-in native ROCm adapters applied"
 fi

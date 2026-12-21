@@ -40,23 +40,38 @@ _PURPOSE = {
     "train": {"ATTN_BACKEND": "flash_attn_3", "FUSED_MODULATE": "1", "SPARSE_CONV_BACKEND": "flex_gemm"},
     "eval": {"ATTN_BACKEND": "flash_attn", "FUSED_MODULATE": "1", "SPARSE_CONV_BACKEND": "flex_gemm"},
 }
-_done: Optional[str] = None
+_done: Optional[tuple] = None
+_portable_mesh = False
+
+
+def uses_portable_mesh() -> bool:
+    """ROCm outer path; independent of the sparse convolution implementation."""
+    return _portable_mesh
 
 
 def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None:
     """Put TRELLIS.2 on ``sys.path`` and fix the backends. Idempotent for the same arguments."""
-    global _done
-    key = f"{purpose}:{attn}"
+    global _done, _portable_mesh
+    import torch
+    portable = bool(torch.version.hip) or os.environ.get("BLIP3D_TEST_PORTABLE") == "1"
+    if torch.version.hip:
+        from ..rocm.native import choices_from_env
+        conv, mesh = choices_from_env()
+    else:
+        conv = mesh = "portable"
+    key = (purpose, attn, portable, conv, mesh)
     if _done is not None:
         if _done != key:
             raise RuntimeError(f"backend already set up as {_done!r}; cannot switch to {key!r} in the same process")
         return
     if "trellis2" in sys.modules:
         raise RuntimeError("trellis2 was imported before blip3d.utils.backend.setup(); its backends are already fixed")
-    import torch
-    portable = bool(torch.version.hip) or os.environ.get("BLIP3D_TEST_PORTABLE") == "1"
     if portable and not (TRELLIS2_ROOT / "trellis2/modules/sparse/conv/conv_portable.py").is_file():
         raise RuntimeError("missing portable adapters: bash tools/setup_third_party.sh --portable")
+    if conv == "flex_gemm":
+        fdg = TRELLIS2_ROOT / "trellis2/models/sc_vaes/fdg_vae.py"
+        if not fdg.is_file() or "uses_portable_mesh()" not in fdg.read_text(encoding="utf-8"):
+            raise RuntimeError("missing native ROCm adapters: run bash tools/setup_third_party.sh --portable")
     if portable and purpose != "eval":
         raise NotImplementedError("the ROCm reference backend is inference-only")
     env = dict(_PURPOSE[purpose])
@@ -64,7 +79,7 @@ def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None
         if attn not in (None, "sdpa"):
             raise ValueError("ROCm inference requires sdpa")
         env.update(ATTN_BACKEND="sdpa", SPARSE_ATTN_BACKEND="sdpa",
-                   SPARSE_CONV_BACKEND="portable", FUSED_MODULATE="0")
+                   SPARSE_CONV_BACKEND=conv, FUSED_MODULATE="0")
     if attn is not None:
         env["ATTN_BACKEND"] = attn
     for k, v in env.items():
@@ -82,6 +97,7 @@ def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None
         os.environ.setdefault("CUDA_HOME", sys.prefix)
         os.environ["CPATH"] = inc + ":" + os.environ.get("CPATH", "")
     _check_user_site()
+    _portable_mesh = portable
     _done = key
 
 

@@ -61,7 +61,8 @@ def main():
         cuda = torch.cuda
     else:
         cuda = None
-    with report_to(a.stage_log, cuda):
+    from blip3d.rocm.native import REPORT_ENV, observe_use
+    with report_to(a.stage_log, cuda), observe_use(os.environ.get(REPORT_ENV)):
         infer(a)
 
 

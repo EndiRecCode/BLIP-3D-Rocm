@@ -18,10 +18,13 @@
 from __future__ import annotations
 
 import logging
+from copy import copy
 from dataclasses import dataclass, field
 from typing import Dict
 
 import torch
+
+from ..utils.backend import uses_portable_mesh
 
 log = logging.getLogger(__name__)
 PBR_LAYOUT = {"base_color": slice(0, 3), "metallic": slice(3, 4), "roughness": slice(4, 5), "alpha": slice(5, 6)}
@@ -45,7 +48,7 @@ def decode(shape_dec, tex_dec, lat: Latents):
     meshes, subs = shape_dec(sp.SparseTensor(lat.shape_raw.float(), lat.coords.to(lat.shape_raw.device)), return_subs=True)
     mesh = meshes[0]
     try:
-        if sp.config.CONV != "portable":
+        if not uses_portable_mesh() and sp.config.CONV != "portable":
             mesh.fill_holes()
     except Exception as e:                       # v12 swallowed this silently; keep going but say so
         log.warning("fill_holes failed: %s", e)
@@ -177,8 +180,15 @@ def _export_glb_split(mesh, path: str, alpha_thresh: int = 200, min_frac: float 
 
 def export_glb(mw, path: str, decimation: int = 200_000, texture: int = 2048) -> str:
     from trellis2.modules.sparse import config
-    if config.CONV == "portable":
+    if uses_portable_mesh() or config.CONV == "portable":
         from blip3d.rocm.material import export
+        if torch.version.hip:
+            from blip3d.rocm.native import choices_from_env, fill_holes
+            if choices_from_env()[1] == "cumesh":
+                # shape.glb and shape.obj have already been written from raw mesh.
+                repaired = copy(mw)
+                repaired.vertices, repaired.faces = fill_holes(mw.vertices, mw.faces)
+                mw = repaired
         return export(mw, path)
     import o_voxel
     glb = o_voxel.postprocess.to_glb(

@@ -1,0 +1,30 @@
+diff --git a/trellis2/models/sc_vaes/fdg_vae.py b/trellis2/models/sc_vaes/fdg_vae.py
+index fdbc8e6..7bd2e1b 100644
+--- a/trellis2/models/sc_vaes/fdg_vae.py
++++ b/trellis2/models/sc_vaes/fdg_vae.py
+@@ -19,3 +19,4 @@ from .sparse_unet_vae import (
+ from ...representations import Mesh
+-if sp.config.CONV == 'portable':
++from blip3d.utils.backend import uses_portable_mesh
++if uses_portable_mesh() or sp.config.CONV == 'portable':
+     from blip3d.rocm.ops import dual_mesh as flexible_dual_grid_to_mesh
+diff --git a/trellis2/modules/sparse/conv/conv_flex_gemm.py b/trellis2/modules/sparse/conv/conv_flex_gemm.py
+index d256194..739a2ad 100644
+--- a/trellis2/modules/sparse/conv/conv_flex_gemm.py
++++ b/trellis2/modules/sparse/conv/conv_flex_gemm.py
+@@ -59,2 +59,5 @@ def sparse_conv3d_forward(self, x: SparseTensor) -> SparseTensor:
+     out = x.replace(out)
++    if torch.version.hip and out.feats.is_cuda:
++        from blip3d.rocm.native import record_use
++        record_use('flex_gemm', out.feats, algorithm=config.FLEX_GEMM_ALGO)
+     return out
+diff --git a/trellis2/representations/mesh/base.py b/trellis2/representations/mesh/base.py
+index 5317630..91564d8 100644
+--- a/trellis2/representations/mesh/base.py
++++ b/trellis2/representations/mesh/base.py
+@@ -4,3 +4,4 @@ from ..voxel import Voxel
+ from ...modules.sparse import config as sparse_config
+-if sparse_config.CONV != 'portable':
++from blip3d.utils.backend import uses_portable_mesh
++if not uses_portable_mesh() and sparse_config.CONV != 'portable':
+     import cumesh

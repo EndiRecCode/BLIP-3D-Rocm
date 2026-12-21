@@ -84,18 +84,24 @@ def preflight():
     if arch!="gfx942":
         raise RuntimeError(f"expected gfx942 (MI300X); detected {arch or 'unknown'}")
     # Import genuine decoder and projection types, then do an actual device GEMM and synchronization.
+    from blip3d.rocm import native
+    conv, mesh = native.choices_from_env()
+    for name in native.selected(conv, mesh):
+        native.require_pinned(name)
     from blip3d.utils import backend
     backend.setup("eval")
     from trellis2.models.sc_vaes.fdg_vae import FlexiDualGridVaeDecoder
     from trellis2.modules.sparse import config
     from trellis2.modules.image_feature_extractor import DinoV3FeatureExtractor
     from transformers import AutoModelForImageTextToText, AutoProcessor
-    if config.CONV!="portable" or config.ATTN!="sdpa":
-        raise RuntimeError("portable TRELLIS patch not active: run bash tools/setup_third_party.sh --portable")
+    if config.CONV != conv or config.ATTN != "sdpa":
+        raise RuntimeError("requested ROCm backends not active: run bash tools/setup_third_party.sh --portable")
     x=torch.ones(32,32,device="cuda",dtype=torch.bfloat16)
     if not (x@x == 32).all().item(): raise RuntimeError("GPU bfloat16 GEMM failed")
     torch.cuda.synchronize()
     print(f"{prop.name}; {arch}; HIP {torch.version.hip}; torch {torch.__version__}",flush=True)
+    if native.selected(conv, mesh):
+        native.probe(conv, mesh)
 
 
 def validate_glb(path,material=True):
@@ -199,6 +205,7 @@ def check_run_inputs(args, paths):
 
 
 def run(args):
+    from blip3d.rocm import native
     begin=time.monotonic()
     if not 0<args.minutes<60: raise ValueError("--minutes must fit inside the remaining session")
     root=Path(args.out).expanduser().resolve()
@@ -210,8 +217,13 @@ def run(args):
     status_path=out/"status.json"
     checkpoint=out/"latents.safetensors"
     resuming=args.resume_latents is not None
+    conv = getattr(args, "sparse_conv", "portable")
+    mesh = getattr(args, "mesh_postprocess", "portable")
+    names = native.selected(conv, mesh)
+    evidence_path = out/native.NATIVE_REPORT
     state=dict(status="running", mode="resume" if resuming else "generate",
-               requested_resolution=None if resuming else args.resolution or 512, pid=os.getpid())
+               requested_resolution=None if resuming else args.resolution or 512, pid=os.getpid(),
+               backends=dict(sparse_conv=conv, mesh_postprocess=mesh, pbr="portable"))
 
     def report(phase, **updates):
         state.update(updates, phase=phase, seconds=round(time.monotonic()-begin, 2),
@@ -224,6 +236,11 @@ def run(args):
 
     env=dict(os.environ,HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",PYTHONUNBUFFERED="1",
              BLIP3D_PATHS=str(Path(args.paths).resolve()))
+    env.update({native.SPARSE_ENV: conv, native.MESH_ENV: mesh})
+    env.pop(native.REPORT_ENV, None)
+    if names:
+        env[native.REPORT_ENV] = str(evidence_path)
+
     def execute(command, phase):
         report(phase)
         with log.open("ab", buffering=0) as stream:
@@ -256,13 +273,15 @@ def run(args):
     report("starting")
     try:
         resume=check_run_inputs(args,Path(env["BLIP3D_PATHS"]))
-        execute([sys.executable,"-u",__file__,"preflight"],"preflight")
+        execute([sys.executable,"-u",__file__,"preflight","--sparse-conv",conv,
+                 "--mesh-postprocess",mesh],"preflight")
         if resume is not None:
             execute([sys.executable,"-u",__file__,"_export",str(resume),
                      str(out),"--stage-log",str(out/"stages.jsonl")],"resume_export")
         else:
             execute(infer_command(args,out),"inference")
         report("validating")
+        executed = native.verify_use(evidence_path, names)
         full=out/"full.glb"
         glb=glb_summary(validate_glb(full),full.stat().st_size)
         validate_glb(out/"shape.glb",False)
@@ -270,12 +289,21 @@ def run(args):
         report(state["phase"],status="failed",error=str(e))
         raise
     else:
-        report("complete",status="ok",full_glb=glb,
-               artifacts=[name for name in ("full.glb","shape.glb","shape.obj") if (out/name).is_file()])
+        report("complete",status="ok",full_glb=glb,native_executed=executed,
+               artifacts=[name for name in ("full.glb","shape.glb","shape.obj",native.NATIVE_REPORT)
+                          if (out/name).is_file()])
     print(out/"full.glb",flush=True)
 
 
+def _native_options(parser):
+    parser.add_argument("--sparse-conv", choices=("portable", "flex_gemm"), default="portable",
+                        help="opt in to pinned native HIP FlexGEMM sparse convolution")
+    parser.add_argument("--mesh-postprocess", choices=("portable", "cumesh"), default="portable",
+                        help="opt in to pinned HIP CuMesh hole fill before portable PBR (full.glb only)")
+
+
 def main():
+    from blip3d.rocm import native
     ap=argparse.ArgumentParser(description=__doc__)
     sub=ap.add_subparsers(dest="cmd",required=True)
     pp=sub.add_parser("prepare",help="explicitly prepare pinned 512 or 1024 weights outside a timed session")
@@ -283,11 +311,16 @@ def main():
     pp_weights=pp.add_mutually_exclusive_group()
     pp_weights.add_argument("--resolution",type=int,choices=(512,1024),default=512)
     pp_weights.add_argument("--decoders-only",action="store_true",help="only what --resume-latents needs")
-    sub.add_parser("preflight",help="fail fast unless a real gfx942 GPU can execute PyTorch ops")
+    pf=sub.add_parser("preflight",help="verify the GPU and any explicitly selected native HIP backends")
+    _native_options(pf)
+    ns=sub.add_parser("native-setup",help="build pinned opt-in extensions for gfx942 in this ROCm venv")
+    ns.add_argument("--flexgemm", action="store_true")
+    ns.add_argument("--cumesh", action="store_true")
     s=sub.add_parser("smoke",help="real CPU/ROCm kernel and GLB checks with synthetic inputs (no checkpoints)")
     s.add_argument("--cpu",action="store_true",help="explicitly use CPU; NOT a HIP validation")
     s.add_argument("--out",required=True)
     r=sub.add_parser("run",help="one actual offline asset, outputs written straight to caller-selected storage")
+    _native_options(r)
     r.add_argument("--out",required=True); r.add_argument("--paths",required=True)
     r.add_argument("--minutes",type=float,default=48); r.add_argument("--seed",type=int,default=0)
     r.add_argument("--resolution",type=int,choices=(512,1024),help="generation only (default: 512)")
@@ -298,8 +331,16 @@ def main():
     ep.add_argument("--stage-log",help=argparse.SUPPRESS)
     a=ap.parse_args()
     if a.cmd=="prepare": print(prepare(a.cache,a.offline,a.resolution,a.decoders_only))
-    elif a.cmd=="preflight": preflight()
+    elif a.cmd=="native-setup":
+        packages = [name for name, enabled in (("flex_gemm", a.flexgemm), ("cumesh", a.cumesh)) if enabled]
+        if not packages:
+            ns.error("select --flexgemm and/or --cumesh")
+        native.install(packages)
+    elif a.cmd=="preflight":
+        os.environ.update({native.SPARSE_ENV: a.sparse_conv, native.MESH_ENV: a.mesh_postprocess})
+        preflight()
     elif a.cmd=="smoke":
+        os.environ.update({native.SPARSE_ENV: "portable", native.MESH_ENV: "portable"})
         if a.cpu: os.environ["BLIP3D_TEST_PORTABLE"]="1"
         else: preflight()
         from blip3d.rocm.smoke import smoke
@@ -318,7 +359,7 @@ def main():
         cfg=get_paths()
         import torch
         from blip3d.rocm.observability import report_to, stage
-        with report_to(a.stage_log,torch.cuda):
+        with report_to(a.stage_log,torch.cuda), native.observe_use(os.environ.get(native.REPORT_ENV)):
             with stage("load_decoders", "mixed"):
                 dec=load_decoders(cfg.trellis2_ckpt,cfg.ss_decoder)
             with stage("read_checkpoint", "mixed"):
