@@ -10,6 +10,7 @@ import sys
 
 SPARSE_ENV = "BLIP3D_ROCM_SPARSE_CONV"
 MESH_ENV = "BLIP3D_ROCM_MESH_POSTPROCESS"
+EXTRACTOR_ENV = "BLIP3D_ROCM_MESH_EXTRACTOR"
 REPORT_ENV = "BLIP3D_ROCM_NATIVE_REPORT"
 NATIVE_REPORT = "native-backends.json"
 
@@ -18,8 +19,9 @@ SOURCES = {
     "flex_gemm": ("https://github.com/JeffreyXiang/FlexGEMM.git", "92ea43725d9b6acca1be156b3196c82d272842df"),
     "cumesh": ("https://github.com/AMD-Ecosystem/CuMesh.git", "11533412aaaa8f21f26d7e46d8a468562c41ff96"),
 }
-OPERATIONS = {"flex_gemm": "sparse_submanifold_conv3d", "cumesh": "init_read_fill_holes"}
-SETUP_FLAGS = {"flex_gemm": "--flexgemm", "cumesh": "--cumesh"}
+OPERATIONS = {"flex_gemm": "sparse_submanifold_conv3d", "cumesh": "init_read_fill_holes",
+              "o_voxel": "flexible_dual_grid_to_mesh"}
+SETUP_FLAGS = {"flex_gemm": "--flexgemm", "cumesh": "--cumesh", "o_voxel": "--ovoxel"}
 HOLE_PERIMETER = 3e-2
 _REPORT = ContextVar("blip3d_native_execution", default=None)
 
@@ -32,8 +34,22 @@ def choices_from_env():
     return conv, mesh
 
 
-def selected(conv, mesh):
-    return [name for name in (conv, mesh) if name != "portable"]
+def extractor_from_env():
+    extractor = os.environ.get(EXTRACTOR_ENV, "portable")
+    if extractor not in {"portable", "o_voxel"}:
+        raise ValueError("invalid ROCm mesh extractor; use tools/rocm.py run --help")
+    return extractor
+
+
+def selected(conv, mesh, extractor="portable"):
+    return [name for name in (conv, mesh, extractor) if name != "portable"]
+
+
+def commit_for(name):
+    if name == "o_voxel":
+        from .ovoxel import PIN
+        return PIN
+    return SOURCES[name][1]
 
 
 def install_command(name):
@@ -43,6 +59,10 @@ def install_command(name):
 
 
 def require_pinned(name):
+    if name == "o_voxel":
+        from .ovoxel import require_pinned as require_ovoxel
+        require_ovoxel()
+        return
     url, revision = SOURCES[name]
     try:
         direct = metadata.distribution(name).read_text("direct_url.json")
@@ -75,11 +95,15 @@ def install(names, *, rebuild=False):
                 print(f"{name}: pinned source already installed; use --rebuild after changing PyTorch or ROCm",
                       flush=True)
                 continue
-        proc = subprocess.run(install_command(name), env=env)
-        if proc.returncode:
-            raise RuntimeError(f"{name} HIP installation failed ({proc.returncode}); see pip build output")
+        if name == "o_voxel":
+            from .ovoxel import install as install_ovoxel
+            install_ovoxel(env)
+        else:
+            proc = subprocess.run(install_command(name), env=env)
+            if proc.returncode:
+                raise RuntimeError(f"{name} HIP installation failed ({proc.returncode}); see pip build output")
         require_pinned(name)
-        print(f"{name}: pinned source {SOURCES[name][1]} installed; run preflight on MI300X", flush=True)
+        print(f"{name}: pinned source {commit_for(name)} installed; run preflight on MI300X", flush=True)
 
 
 @contextmanager
@@ -106,7 +130,7 @@ def record_use(name, result, **details):
     if not torch.version.hip or not result.is_cuda:
         raise RuntimeError(f"refusing to report {name} as native without a HIP tensor")
     torch.cuda.synchronize(result.device)
-    row = dict(commit=SOURCES[name][1], operation=OPERATIONS[name], device=str(result.device),
+    row = dict(commit=commit_for(name), operation=OPERATIONS[name], device=str(result.device),
                hip_runtime=str(torch.version.hip), **details)
     tmp = path.with_suffix(".partial")
     tmp.write_text(json.dumps({**rows, name: row}, indent=2), encoding="utf-8")
@@ -121,9 +145,13 @@ def verify_use(path, names):
         rows = json.loads(path.read_text(encoding="utf-8"))
         for name in names:
             row = rows[name]
-            if (row["commit"] != SOURCES[name][1] or row["operation"] != OPERATIONS[name]
+            if (row["commit"] != commit_for(name) or row["operation"] != OPERATIONS[name]
                     or not row["device"].startswith("cuda:") or not row["hip_runtime"]):
                 raise ValueError(name)
+            if name == "o_voxel":
+                from .ovoxel import FILES
+                if row["extraction_source"] != FILES["o-voxel/o_voxel/convert/flexible_dual_grid.py"][1]:
+                    raise ValueError(name)
         return {name: rows[name] for name in names}
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         raise RuntimeError("Requested HIP backend did not produce workload evidence; "

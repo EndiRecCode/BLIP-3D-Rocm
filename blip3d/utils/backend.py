@@ -42,6 +42,7 @@ _PURPOSE = {
 }
 _done: Optional[tuple] = None
 _portable_mesh = False
+_mesh_extractor = "portable"
 
 
 def uses_portable_mesh() -> bool:
@@ -49,17 +50,23 @@ def uses_portable_mesh() -> bool:
     return _portable_mesh
 
 
+def rocm_mesh_extractor() -> str:
+    """Immutable extraction choice captured during setup, independent of export."""
+    return _mesh_extractor
+
+
 def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None:
     """Put TRELLIS.2 on ``sys.path`` and fix the backends. Idempotent for the same arguments."""
-    global _done, _portable_mesh
+    global _done, _portable_mesh, _mesh_extractor
     import torch
     portable = bool(torch.version.hip) or os.environ.get("BLIP3D_TEST_PORTABLE") == "1"
     if torch.version.hip:
-        from ..rocm.native import choices_from_env
+        from ..rocm.native import choices_from_env, extractor_from_env
         conv, mesh = choices_from_env()
+        extractor = extractor_from_env()
     else:
-        conv = mesh = "portable"
-    key = (purpose, attn, portable, conv, mesh)
+        conv = mesh = extractor = "portable"
+    key = (purpose, attn, portable, conv, mesh, extractor)
     if _done is not None:
         if _done != key:
             raise RuntimeError(f"backend already set up as {_done!r}; cannot switch to {key!r} in the same process")
@@ -98,6 +105,7 @@ def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None
         os.environ["CPATH"] = inc + ":" + os.environ.get("CPATH", "")
     _check_user_site()
     _portable_mesh = portable
+    _mesh_extractor = extractor
     _done = key
 
 

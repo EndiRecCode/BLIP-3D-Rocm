@@ -103,6 +103,17 @@ def sparse_conv_forward(self, x):
 
 
 def dual_mesh(coords, dual_vertices, intersected_flag, split_weight, aabb, voxel_size=None, grid_size=None, train=False):
+    from blip3d.utils.backend import rocm_mesh_extractor
+    if rocm_mesh_extractor() == "o_voxel":
+        from .ovoxel import extract
+    else:
+        extract = _portable_dual_mesh
+    return extract(coords, dual_vertices, intersected_flag, split_weight, aabb,
+                   voxel_size=voxel_size, grid_size=grid_size, train=train)
+
+
+def _portable_dual_mesh(coords, dual_vertices, intersected_flag, split_weight, aabb,
+                        voxel_size=None, grid_size=None, train=False):
     """Inference topology and learned diagonal choice of TRELLIS.2 flexible dual grid."""
     if train or split_weight is None or grid_size is None or voxel_size is not None:
         raise NotImplementedError("portable dual mesh supports the BLIP-3D inference decoder contract only")

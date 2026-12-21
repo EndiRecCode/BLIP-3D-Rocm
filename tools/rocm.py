@@ -86,7 +86,8 @@ def preflight():
     # Import genuine decoder and projection types, then do an actual device GEMM and synchronization.
     from blip3d.rocm import native
     conv, mesh = native.choices_from_env()
-    for name in native.selected(conv, mesh):
+    extractor = native.extractor_from_env()
+    for name in native.selected(conv, mesh, extractor):
         native.require_pinned(name)
     from blip3d.utils import backend
     backend.setup("eval")
@@ -102,6 +103,11 @@ def preflight():
     print(f"{prop.name}; {arch}; HIP {torch.version.hip}; torch {torch.__version__}",flush=True)
     if native.selected(conv, mesh):
         native.probe(conv, mesh)
+    if extractor == "o_voxel":
+        if backend.rocm_mesh_extractor() != extractor:
+            raise RuntimeError("native O-Voxel extraction is not active")
+        from blip3d.rocm.ovoxel import probe as probe_ovoxel
+        probe_ovoxel()
 
 
 def validate_glb(path,material=True):
@@ -219,11 +225,12 @@ def run(args):
     resuming=args.resume_latents is not None
     conv = getattr(args, "sparse_conv", "portable")
     mesh = getattr(args, "mesh_postprocess", "portable")
-    names = native.selected(conv, mesh)
+    extractor = getattr(args, "mesh_extractor", "portable")
+    names = native.selected(conv, mesh, extractor)
     evidence_path = out/native.NATIVE_REPORT
     state=dict(status="running", mode="resume" if resuming else "generate",
                requested_resolution=None if resuming else args.resolution or 512, pid=os.getpid(),
-               backends=dict(sparse_conv=conv, mesh_postprocess=mesh, pbr="portable"))
+               backends=dict(sparse_conv=conv, mesh_extractor=extractor, mesh_postprocess=mesh, pbr="portable"))
 
     def report(phase, **updates):
         state.update(updates, phase=phase, seconds=round(time.monotonic()-begin, 2),
@@ -236,7 +243,7 @@ def run(args):
 
     env=dict(os.environ,HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",PYTHONUNBUFFERED="1",
              BLIP3D_PATHS=str(Path(args.paths).resolve()))
-    env.update({native.SPARSE_ENV: conv, native.MESH_ENV: mesh})
+    env.update({native.SPARSE_ENV: conv, native.MESH_ENV: mesh, native.EXTRACTOR_ENV: extractor})
     env.pop(native.REPORT_ENV, None)
     if names:
         env[native.REPORT_ENV] = str(evidence_path)
@@ -274,7 +281,7 @@ def run(args):
     try:
         resume=check_run_inputs(args,Path(env["BLIP3D_PATHS"]))
         execute([sys.executable,"-u",__file__,"preflight","--sparse-conv",conv,
-                 "--mesh-postprocess",mesh],"preflight")
+                 "--mesh-postprocess",mesh,"--mesh-extractor",extractor],"preflight")
         if resume is not None:
             execute([sys.executable,"-u",__file__,"_export",str(resume),
                      str(out),"--stage-log",str(out/"stages.jsonl")],"resume_export")
@@ -298,6 +305,8 @@ def run(args):
 def _native_options(parser):
     parser.add_argument("--sparse-conv", choices=("portable", "flex_gemm"), default="portable",
                         help="opt in to pinned native HIP FlexGEMM sparse convolution")
+    parser.add_argument("--mesh-extractor", choices=("portable", "o_voxel"), default="portable",
+                        help="opt in to the pinned O-Voxel HIP hash backend for raw mesh extraction")
     parser.add_argument("--mesh-postprocess", choices=("portable", "cumesh"), default="portable",
                         help="opt in to pinned HIP CuMesh hole fill before portable PBR (full.glb only)")
 
@@ -316,6 +325,7 @@ def main():
     ns=sub.add_parser("native-setup",help="build pinned opt-in extensions for gfx942 in this ROCm venv")
     ns.add_argument("--flexgemm", action="store_true")
     ns.add_argument("--cumesh", action="store_true")
+    ns.add_argument("--ovoxel", action="store_true")
     ns.add_argument("--rebuild", action="store_true", help="recompile even when the pinned source is installed")
     s=sub.add_parser("smoke",help="real CPU/ROCm kernel and GLB checks with synthetic inputs (no checkpoints)")
     s.add_argument("--cpu",action="store_true",help="explicitly use CPU; NOT a HIP validation")
@@ -333,15 +343,18 @@ def main():
     a=ap.parse_args()
     if a.cmd=="prepare": print(prepare(a.cache,a.offline,a.resolution,a.decoders_only))
     elif a.cmd=="native-setup":
-        packages = [name for name, enabled in (("flex_gemm", a.flexgemm), ("cumesh", a.cumesh)) if enabled]
+        packages = [name for name, enabled in (("flex_gemm", a.flexgemm), ("cumesh", a.cumesh),
+                                                  ("o_voxel", a.ovoxel)) if enabled]
         if not packages:
-            ns.error("select --flexgemm and/or --cumesh")
+            ns.error("select at least one of --flexgemm, --cumesh, --ovoxel")
         native.install(packages, rebuild=a.rebuild)
     elif a.cmd=="preflight":
-        os.environ.update({native.SPARSE_ENV: a.sparse_conv, native.MESH_ENV: a.mesh_postprocess})
+        os.environ.update({native.SPARSE_ENV: a.sparse_conv, native.MESH_ENV: a.mesh_postprocess,
+                           native.EXTRACTOR_ENV: a.mesh_extractor})
         preflight()
     elif a.cmd=="smoke":
-        os.environ.update({native.SPARSE_ENV: "portable", native.MESH_ENV: "portable"})
+        os.environ.update({native.SPARSE_ENV: "portable", native.MESH_ENV: "portable",
+                           native.EXTRACTOR_ENV: "portable"})
         if a.cpu: os.environ["BLIP3D_TEST_PORTABLE"]="1"
         else: preflight()
         from blip3d.rocm.smoke import smoke

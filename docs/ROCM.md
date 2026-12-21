@@ -227,3 +227,34 @@ On completion, status.json reports native_executed and native-backends.json
 contains evidence from the actual inference/export worker, not preflight.
 Pinned dependencies and CPU routing tests do not establish an MI300X build,
 chair pass, or numerical CUDA parity.
+
+## Optional: native O-Voxel mesh extraction (experimental)
+
+The extractor is a third, independent ROCm switch. It changes how the decoder
+constructs raw triangles; it does not fill holes, decimate, remesh, change UV,
+or change PBR export. The default extractor, NVIDIA export, and notebook are
+unmodified. For the first comparison, leave the sparse convolution and mesh
+postprocessing switches at their portable defaults:
+
+    bash tools/setup_third_party.sh --portable
+    python tools/rocm.py native-setup --ovoxel
+    python tools/rocm.py preflight --mesh-extractor o_voxel
+    python tools/rocm.py run --paths /path/to/decoder-paths.yaml \
+      --resume-latents /path/to/latents.safetensors --out ./ovoxel-runs --mesh-extractor o_voxel
+
+Compare with an otherwise identical replay without the extractor switch.
+Native setup needs ROCm PyTorch, hipcc and the pinned TRELLIS.2 Git submodule.
+It builds just O-Voxel's original AMD-hipified GPU hash insert/lookup and calls
+the pinned upstream flexible dual-grid extraction function. The isolated wheel
+does not install or import upstream O-Voxel postprocess, nvdiffrast, CuMesh,
+or CPU voxelization. Only the default HIP stream is supported by this pin.
+Native launch errors and absent workload evidence fail explicitly, without a
+portable fallback. Use native-setup --ovoxel --rebuild after changing PyTorch,
+the ROCm SDK, or the build recipe.
+
+Preflight compares actual HIP extraction against the portable function on
+synthetic inputs with identical coordinates and split weights, including an
+open boundary. The checks compare vertex positions and oriented face rows,
+not just counts. On a completed run, native-backends.json records the actual
+workload rather than preflight. This is not a GPU verification until a real
+MI300X passes preflight and the weight-backed comparison.
