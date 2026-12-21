@@ -34,6 +34,7 @@ class NativeOptions(unittest.TestCase):
             command = native.install_command(name)
             self.assertIn("--no-build-isolation", command)
             self.assertIn("--no-deps", command)
+            self.assertIn("--no-cache-dir", command)
             self.assertEqual(command[-1], f"{name} @ git+{url}@{commit}")
             mock = Mock()
             mock.read_text.return_value = json.dumps(dict(url=url, vcs_info=dict(vcs="git", commit_id=commit)))
@@ -42,6 +43,21 @@ class NativeOptions(unittest.TestCase):
                 mock.read_text.return_value = json.dumps(dict(url=url, vcs_info=dict(vcs="git", commit_id="a"*40)))
                 with self.assertRaisesRegex(RuntimeError, native.SETUP_FLAGS[name]):
                     native.require_pinned(name)
+
+    def test_rebuild_ignores_already_installed_pin(self):
+        cpp = SimpleNamespace(ROCM_HOME="/not-a-real-sdk", IS_HIP_EXTENSION=True)
+        with patch.object(torch.version, "hip", "mock-for-build-routing"), \
+             patch.dict(sys.modules, {"torch.utils.cpp_extension": cpp}), \
+             patch.object(native.Path, "is_file", return_value=True), \
+             patch.object(native, "require_pinned") as pinned, \
+             patch.object(native.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            native.install(["flex_gemm"])
+            run.assert_not_called()
+            native.install(["flex_gemm"], rebuild=True)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], native.install_command("flex_gemm"))
+            self.assertEqual(run.call_args.kwargs["env"]["GPU_ARCHS"], "gfx942")
+            self.assertEqual(pinned.call_count, 2)
 
     def test_cpu_setup_does_not_invoke_pip(self):
         with patch.object(torch.version, "hip", None), patch.object(native.subprocess, "run") as process:

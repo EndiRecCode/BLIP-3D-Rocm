@@ -195,8 +195,11 @@ MI300X/gfx942 and downloads pinned sources, not weights:
 Omit the other switch to install or enable either extension alone. The pins are
 [FlexGEMM 92ea437](https://github.com/JeffreyXiang/FlexGEMM/commit/92ea43725d9b6acca1be156b3196c82d272842df)
 and [AMD-Ecosystem CuMesh 1153341](https://github.com/AMD-Ecosystem/CuMesh/commit/11533412aaaa8f21f26d7e46d8a468562c41ff96).
-Preflight checks VCS installation metadata and runs a no-weight GPU fixture
-per selected option. Native failures do not fall back silently.
+Builds bypass pip's wheel cache. A matching source revision is not an ABI
+check: after changing PyTorch or the ROCm SDK, rerun native-setup with --rebuild
+and the desired switches. Preflight checks VCS installation metadata and runs
+a no-weight GPU fixture per selected option. Native failures do not fall back
+silently.
 
 For a matched A/B export, keep the same latents, config and weights:
 

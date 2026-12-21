@@ -39,7 +39,7 @@ def selected(conv, mesh):
 def install_command(name):
     url, revision = SOURCES[name]
     return [sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-deps",
-            "--force-reinstall", f"{name} @ git+{url}@{revision}"]
+            "--force-reinstall", "--no-cache-dir", f"{name} @ git+{url}@{revision}"]
 
 
 def require_pinned(name):
@@ -55,7 +55,7 @@ def require_pinned(name):
                            "in this ROCm Python environment.") from None
 
 
-def install(names):
+def install(names, *, rebuild=False):
     import torch
     if not torch.version.hip:
         raise RuntimeError("native-setup requires the ROCm PyTorch build; no packages were installed")
@@ -66,13 +66,19 @@ def install(names):
     env = dict(os.environ, BUILD_TARGET="rocm", GPU_ARCHS="gfx942", PYTORCH_ROCM_ARCH="gfx942")
     env.setdefault("MAX_JOBS", "4")
     for name in names:
-        try:
-            require_pinned(name)
-        except RuntimeError:
-            proc = subprocess.run(install_command(name), env=env)
-            if proc.returncode:
-                raise RuntimeError(f"{name} HIP installation failed ({proc.returncode}); see pip build output")
-            require_pinned(name)
+        if not rebuild:
+            try:
+                require_pinned(name)
+            except RuntimeError:
+                pass
+            else:
+                print(f"{name}: pinned source already installed; use --rebuild after changing PyTorch or ROCm",
+                      flush=True)
+                continue
+        proc = subprocess.run(install_command(name), env=env)
+        if proc.returncode:
+            raise RuntimeError(f"{name} HIP installation failed ({proc.returncode}); see pip build output")
+        require_pinned(name)
         print(f"{name}: pinned source {SOURCES[name][1]} installed; run preflight on MI300X", flush=True)
 
 

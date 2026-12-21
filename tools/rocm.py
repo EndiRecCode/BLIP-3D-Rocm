@@ -316,6 +316,7 @@ def main():
     ns=sub.add_parser("native-setup",help="build pinned opt-in extensions for gfx942 in this ROCm venv")
     ns.add_argument("--flexgemm", action="store_true")
     ns.add_argument("--cumesh", action="store_true")
+    ns.add_argument("--rebuild", action="store_true", help="recompile even when the pinned source is installed")
     s=sub.add_parser("smoke",help="real CPU/ROCm kernel and GLB checks with synthetic inputs (no checkpoints)")
     s.add_argument("--cpu",action="store_true",help="explicitly use CPU; NOT a HIP validation")
     s.add_argument("--out",required=True)
@@ -335,7 +336,7 @@ def main():
         packages = [name for name, enabled in (("flex_gemm", a.flexgemm), ("cumesh", a.cumesh)) if enabled]
         if not packages:
             ns.error("select --flexgemm and/or --cumesh")
-        native.install(packages)
+        native.install(packages, rebuild=a.rebuild)
     elif a.cmd=="preflight":
         os.environ.update({native.SPARSE_ENV: a.sparse_conv, native.MESH_ENV: a.mesh_postprocess})
         preflight()
