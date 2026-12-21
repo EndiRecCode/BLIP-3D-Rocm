@@ -106,7 +106,9 @@ def preflight():
     if extractor == "o_voxel":
         if backend.rocm_mesh_extractor() != extractor:
             raise RuntimeError("native O-Voxel extraction is not active")
-        from blip3d.rocm.ovoxel import probe as probe_ovoxel
+        from trellis2.models.sc_vaes import fdg_vae
+        from blip3d.rocm.ovoxel import probe as probe_ovoxel, require_decoder_dispatch
+        require_decoder_dispatch(getattr(fdg_vae, "flexible_dual_grid_to_mesh", None))
         probe_ovoxel()
 
 

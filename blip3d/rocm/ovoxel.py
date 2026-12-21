@@ -151,6 +151,13 @@ def extract(coords, dual_vertices, intersected_flag, split_weight, aabb, voxel_s
     return vertices, faces
 
 
+def require_decoder_dispatch(decoder_extract):
+    from .ops import dual_mesh
+    if decoder_extract is not dual_mesh:
+        raise RuntimeError("TRELLIS.2 decoder is not wired to the ROCm extraction dispatcher; "
+                           "run bash tools/setup_third_party.sh --portable")
+
+
 def probe():
     """Compare the real pinned HIP path with portable extraction on identical inputs."""
     import torch

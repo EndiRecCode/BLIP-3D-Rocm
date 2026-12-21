@@ -147,6 +147,12 @@ assert 'blip3d_ovoxel_hip' not in sys.modules
         for target in ("hip", "cuda"):
             subprocess.run([sys.executable, "-B", "-c", code, target], check=True)
 
+    def test_decoder_must_be_wired_to_the_actual_extractor_dispatcher(self):
+        ovoxel.require_decoder_dispatch(ops.dual_mesh)
+        for missing in (None, ops._portable_dual_mesh):
+            with self.assertRaisesRegex(RuntimeError, "decoder is not wired"):
+                ovoxel.require_decoder_dispatch(missing)
+
     def test_native_receipt_requires_pin_and_reference_fingerprint(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / native.NATIVE_REPORT
