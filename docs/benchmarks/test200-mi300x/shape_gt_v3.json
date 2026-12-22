@@ -1,0 +1,76 @@
+{
+ "name": "swh-shape-gt-v1-equal-surface-icp",
+ "sample_points": 100000,
+ "base_seed": 20260818,
+ "surface_sampling": "area-weighted triangles with deterministic NumPy PCG64 barycentric samples",
+ "centering": "independent sampled-surface centroid",
+ "scale_alignment": "isotropic source-to-target ratio using mean absolute centered XYZ",
+ "icp": {
+  "thresholds": [
+   0.1,
+   0.05,
+   0.02,
+   0.01
+  ],
+  "max_iterations": [
+   200,
+   300,
+   500,
+   1000
+  ],
+  "estimator": "point-to-point rigid",
+  "reflection": false,
+  "per_case_rotation_search": false
+ },
+ "fscore_thresholds": [
+  0.01,
+  0.02,
+  0.05,
+  0.1
+ ],
+ "normal_consistency": "bidirectional nearest-neighbor absolute cosine",
+ "fixed_yaw_deg": {
+  "sepC": 0.0
+ },
+ "fixed_rotation_matrix": {
+  "sepC": [
+   [
+    1,
+    0,
+    0
+   ],
+   [
+    0,
+    1,
+    0
+   ],
+   [
+    0,
+    0,
+    1
+   ]
+  ]
+ },
+ "ground_truth": "BLIP-3D benchmark gt_shape.obj: TRELLIS.2 shape_latent_512 decoded to decoder-native OBJ (no GLB remesh); same decoder for every method",
+ "bootstrap": {
+  "samples": 10000,
+  "confidence": 0.95,
+  "seed": 20260818
+ },
+ "note_hunyuan_up_axis_20261005": "Hunyuan3D-2.1 shape.obj is Y-up; GT and the TRELLIS.2 family are Z-up (decoder-native). Model-level adapter = Rz(+90) @ Rx(+90): Rx(+90) stands the mesh up (Y-up -> Z-up); the fixed Rz(+90) yaw only shifts the start of the shared 24-step yaw search. No per-case adapter.",
+ "yaw_search": {
+  "step_deg": 15,
+  "subsample": 10000,
+  "thresholds": [
+   0.1,
+   0.05
+  ],
+  "max_iterations": [
+   50,
+   50
+  ],
+  "why": "GT facing direction is the Sketchfab author's choice and cannot be inferred from the image; ICP alone cannot turn through 90-180 deg"
+ },
+ "note_v3": "Shape-GT v3: v2 + shared vertical-yaw search (scripts/score_shape_gt_v3.py). Hunyuan adapter Rz(90)Rx(90) only fixes its y-up axis; yaw is searched for every model.",
+ "note_release": "Release copy of the paper Shape-GT v3 config (test200). Every numeric field is unchanged. Model entries: sepA/unifyB/sepC = BLIP-3D variants (paper 'BLIP-3D' = sepC), trellis2 = TRELLIS.2-4B, hunyuan3d21 = Hunyuan3D-2.1. scripts/make_run_configs.py adds entries for new models from their declared shape convention."
+}

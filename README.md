@@ -30,6 +30,6 @@ Open `full.glb` in the printed run folder for the textured model, or `shape.glb`
 
 **Limits:** The default export can have open edges and large files. NVIDIA quality or speed parity, other AMD GPUs, training, and the Gradio app are not verified here.
 
-[More modes, offline use and troubleshooting](docs/ROCM.md) · [Developer notes](docs/ROCM-DEVELOPMENT.md)
+[More modes, offline use and troubleshooting](docs/ROCM.md) · [Developer notes](docs/ROCM-DEVELOPMENT.md) · [test200 geometry results](docs/ROCM-TEST200.md)
 
 BLIP-3D is by Weikai Huang and the [upstream authors](https://github.com/SalesforceAIResearch/BLIP-3D). The [code](LICENSE.txt) and [model weights](https://huggingface.co/weikaih/BLIP-3D) are CC BY-NC 4.0. [Third-party notices](THIRD_PARTY_NOTICES.md) apply separately.
