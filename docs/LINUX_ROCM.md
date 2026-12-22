@@ -56,3 +56,5 @@ Five portable unit tests passed on both CPU and GPU. One image produced 512³
 `full.glb` with embedded base-color and metallic-roughness textures, and 1024³
 geometry. This does not validate 1024³ textures, training or CUDA quality parity.
 The [portable export limitations](WINDOWS_ROCM.md#what-changes) also apply here.
+
+For geometry-only post-processing, see the [optional small-hole repair](WINDOWS_ROCM.md#optional-small-hole-repair).

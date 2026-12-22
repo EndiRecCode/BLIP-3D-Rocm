@@ -34,6 +34,21 @@ Outputs differ from the CUDA path in three ways:
   refinement), then the PBR volume is sampled per texel. There is no dual-contouring remesh or BVH re-projection.
 - **Random numbers**: the HIP generator draws different noise from CUDA for the same seed.
 
+### Optional small-hole repair
+
+After inference, run the CPU tool on the exported geometry:
+
+```sh
+python tools/repair_shape.py out/shape.obj --out out/repair --repair --resolution 512
+```
+
+Use the generation resolution (512 or 1024) and a new output directory. Without
+`--repair` the tool only writes topology statistics. With it, eligible small
+openings are capped in a separate `shape.repaired.obj`; the original OBJ and
+GLBs remain unchanged. The report lists boundary edges before and after repair.
+Use the original OBJ for Shape-GT. This is not equivalent to CuMesh, does not
+guarantee watertightness, and does not repair textured output.
+
 ## Results (Radeon 8060S, 512³ `--separate ss_ema shape_ema tex_ema`, seed 0)
 
 Shape-GT v3 geometry on the first 20 cases of `blip3d-test200`, generated with `tools/bench.py` and scored with
