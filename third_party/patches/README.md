@@ -11,3 +11,5 @@ What the patch changes:
   (`FUSED_MODULATE=1`).
 - `data_toolkit/...`: data-pipeline changes used by `data_toolkit/` (see its README).
 - `o-voxel/`: build tweak, and `alphaMode BLEND` on GLB export when the predicted alpha is translucent.
+- `trellis2/modules/sparse/...`, `image_feature_extractor.py`: an `sdpa` sparse-attention backend and newer
+  transformers' DINOv3 attribute names, for inference without flash-attn ([docs/WINDOWS_ROCM.md](../../docs/WINDOWS_ROCM.md)).

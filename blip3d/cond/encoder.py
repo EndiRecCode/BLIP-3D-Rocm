@@ -27,6 +27,7 @@ Records hold fp16 features and these fields:
 """
 from __future__ import annotations
 
+import inspect
 from typing import Dict, List, Optional, Sequence
 
 import torch
@@ -90,6 +91,8 @@ class CondEncoder:
             kw["pixel_values"] = torch.cat([p["pixel_values"] for p in preps]).to(dev)
             grids = [p["image_grid_thw"] for p in preps]
             kw["image_grid_thw"] = torch.cat(grids).to(dev)
+            if "mm_token_type_ids" in inspect.signature(self.qwen.model.forward).parameters:
+                kw["mm_token_type_ids"] = (ids == self.image_pad_id).int()   # transformers > 5.2 needs it for M-RoPE
         hid = self._qwen_hidden(ids, am, **kw)
         keep_all = am.bool() & ~torch.isin(ids, self.structural)
 

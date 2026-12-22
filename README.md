@@ -89,6 +89,7 @@ python app.py --separate SS_CKPT SHAPE_CKPT TEX_CKPT
 ### Prerequisites
 - **System**: The code is tested on **Linux** only.
 - **Hardware**: An NVIDIA GPU. The code has been run on NVIDIA H200 GPUs.
+  Inference also runs on Windows with an AMD GPU, without the CUDA extensions: see [docs/WINDOWS_ROCM.md](docs/WINDOWS_ROCM.md).
 - **Software**:
   - The [CUDA Toolkit](https://developer.nvidia.com/cuda-toolkit-archive) 12.4 is needed to compile the extensions.
   - [Conda](https://docs.anaconda.com/miniconda/install/#quick-command-line-install) is recommended for managing dependencies.

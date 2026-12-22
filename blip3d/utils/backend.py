@@ -23,6 +23,9 @@ TRELLIS.2 reads its backends from the environment at import time (``trellis2/mod
   entry point set this before importing trellis2, so goldens are recorded with it.
 
 Sparse convolution is ``flex_gemm`` in both.
+
+Without the compiled extensions (no ``flex_gemm``, e.g. Windows + AMD ROCm), or with ``BLIP3D_PORTABLE=1``, inference
+runs on :mod:`blip3d.portable` instead: PyTorch SDPA attention, unfused modulation, no ``torch.compile``.
 """
 from __future__ import annotations
 
@@ -53,6 +56,14 @@ def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None
     if "trellis2" in sys.modules:
         raise RuntimeError("trellis2 was imported before blip3d.utils.backend.setup(); its backends are already fixed")
     env = dict(_PURPOSE[purpose])
+    if portable():
+        env.update(ATTN_BACKEND="sdpa", FUSED_MODULATE="0")   # flash-attn and the fused kernels need CUDA / Triton
+        os.environ.setdefault("TORCHDYNAMO_DISABLE", "1")        # no Triton for torch.compile
+        os.environ.setdefault("USE_HUB_KERNELS", "NO")           # transformers' hub kernels are CUDA builds
+        os.environ.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")   # flash SDPA on consumer AMD GPUs
+        sys.path.insert(0, str(TRELLIS2_ROOT / "o-voxel"))    # o_voxel's Python code, without its compiled _C
+        from blip3d import portable as _portable
+        _portable.install()
     if attn is not None:
         env["ATTN_BACKEND"] = attn
     for k, v in env.items():
@@ -71,6 +82,16 @@ def setup(purpose: Literal["train", "eval"], attn: Optional[str] = None) -> None
         os.environ["CPATH"] = inc + ":" + os.environ.get("CPATH", "")
     _check_user_site()
     _done = key
+
+
+def portable() -> bool:
+    """True when inference should use :mod:`blip3d.portable` (``BLIP3D_PORTABLE``, default: no ``flex_gemm``)."""
+    env = os.environ.get("BLIP3D_PORTABLE")
+    if env is None:
+        import importlib.util
+        # decided once: after install() the stand-in flex_gemm module is registered
+        os.environ["BLIP3D_PORTABLE"] = env = "0" if importlib.util.find_spec("flex_gemm") else "1"
+    return env == "1"
 
 
 def _check_user_site() -> None:

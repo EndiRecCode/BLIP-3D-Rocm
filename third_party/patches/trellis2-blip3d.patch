@@ -1134,3 +1134,60 @@ index cba3cf8..63be555 100644
          self._last_mem_ratio = sum(self._last_mem_ratio) / len(self._last_mem_ratio)
          self._add_sample(self._last_memory, self._last_input_size, self._last_mem_ratio)
          self.step += 1
+diff --git a/trellis2/modules/image_feature_extractor.py b/trellis2/modules/image_feature_extractor.py
+index c3cb515..11d20d5 100644
+--- a/trellis2/modules/image_feature_extractor.py
++++ b/trellis2/modules/image_feature_extractor.py
+@@ -81,9 +81,12 @@ class DinoV3FeatureExtractor:
+     def extract_features(self, image: torch.Tensor) -> torch.Tensor:
+         image = image.to(self.model.embeddings.patch_embeddings.weight.dtype)
+         hidden_states = self.model.embeddings(image, bool_masked_pos=None)
+-        position_embeddings = self.model.rope_embeddings(image)
++        # transformers > 5.2 renamed rope_embeddings to rotary_emb and moved the layers under .model
++        rope = getattr(self.model, 'rope_embeddings', None) or self.model.rotary_emb
++        position_embeddings = rope(image)
+ 
+-        for i, layer_module in enumerate(self.model.layer):
++        layers = self.model.layer if hasattr(self.model, 'layer') else self.model.model.layer
++        for i, layer_module in enumerate(layers):
+             hidden_states = layer_module(
+                 hidden_states,
+                 position_embeddings=position_embeddings,
+diff --git a/trellis2/modules/sparse/attention/full_attn.py b/trellis2/modules/sparse/attention/full_attn.py
+index 4eb74d2..25cf14a 100644
+--- a/trellis2/modules/sparse/attention/full_attn.py
++++ b/trellis2/modules/sparse/attention/full_attn.py
+@@ -211,6 +211,20 @@ def sparse_scaled_dot_product_attention(*args, **kwargs):
+             max_q_seqlen = max(q_seqlen)
+             max_kv_seqlen = max(kv_seqlen)
+         out = flash_attn_3.flash_attn_varlen_func(q, k, v, cu_seqlens_q, cu_seqlens_kv, max_q_seqlen, max_kv_seqlen)
++    elif config.ATTN == 'sdpa':
++        # one PyTorch SDPA call per sequence: for GPUs without flash_attn / xformers (e.g. AMD ROCm on Windows)
++        if num_all_args == 1:
++            q, k, v = qkv.unbind(dim=1)
++        elif num_all_args == 2:
++            k, v = kv.unbind(dim=1)
++        outs, qo, ko = [], 0, 0
++        for lq, lk in zip(q_seqlen, kv_seqlen):
++            qi = q[qo:qo + lq].transpose(0, 1).unsqueeze(0)     # [1, H, Lq, C]
++            ki = k[ko:ko + lk].transpose(0, 1).unsqueeze(0)
++            vi = v[ko:ko + lk].transpose(0, 1).unsqueeze(0)
++            outs.append(torch.nn.functional.scaled_dot_product_attention(qi, ki, vi)[0].transpose(0, 1))
++            qo, ko = qo + lq, ko + lk
++        out = torch.cat(outs, dim=0)
+     else:
+         raise ValueError(f"Unknown attention module: {config.ATTN}")
+     
+diff --git a/trellis2/modules/sparse/config.py b/trellis2/modules/sparse/config.py
+index a5f4d53..1f62cc7 100644
+--- a/trellis2/modules/sparse/config.py
++++ b/trellis2/modules/sparse/config.py
+@@ -21,7 +21,7 @@ def __from_env():
+         CONV = env_sparse_conv_backend
+     if env_sparse_debug is not None:
+         DEBUG = env_sparse_debug == '1'
+-    if env_sparse_attn_backend is not None and env_sparse_attn_backend in ['xformers', 'flash_attn', 'flash_attn_3']:
++    if env_sparse_attn_backend is not None and env_sparse_attn_backend in ['xformers', 'flash_attn', 'flash_attn_3', 'sdpa']:
+         ATTN = env_sparse_attn_backend
+         
+     print(f"[SPARSE] Conv backend: {CONV}; Attention backend: {ATTN}")
